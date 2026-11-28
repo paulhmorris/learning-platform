@@ -47,13 +47,12 @@ export const UserService = {
   /**
    * Runs from both the `user.created` webhook and e2e setup, in either order, so it only defaults
    * metadata that isn't set yet. Overwriting would demote a user promoted before the webhook lands.
+   * Throws Clerk's 404 uncaptured when the user is already deleted (e.g. e2e teardown beat the webhook).
    */
   async linkToStripe(userId: string) {
     try {
-      const [stripeCustomer, existing] = await Promise.all([
-        PaymentService.upsertCustomer(userId),
-        clerkClient.users.getUser(userId),
-      ]);
+      const existing = await clerkClient.users.getUser(userId);
+      const stripeCustomer = await PaymentService.upsertCustomer(userId);
       const user = await AuthService.updatePublicMetadata(userId, {
         role: UserRole.USER,
         stripeVerificationSessionId: null,
@@ -64,6 +63,9 @@ export const UserService = {
       logger.info(`Metadata saved for user ${user.id}`);
       return user;
     } catch (error) {
+      if (isClerkAPIResponseError(error) && error.status === 404) {
+        throw error;
+      }
       Sentry.captureException(error);
       logger.error("Failed to create Stripe user", { userId });
       throw error;

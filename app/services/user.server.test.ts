@@ -154,6 +154,16 @@ describe("UserService", () => {
       await expect(UserService.linkToStripe("user_1")).rejects.toThrow("Stripe error");
       expect(vi.mocked(Sentry.captureException)).toHaveBeenCalledWith(error);
     });
+
+    it("rethrows Clerk 404 uncaptured without creating a stripe customer", async () => {
+      const error = { status: 404 };
+      vi.mocked(clerkClient.users.getUser).mockRejectedValue(error);
+      mockIsClerkError.mockReturnValue(true);
+
+      await expect(UserService.linkToStripe("user_1")).rejects.toBe(error);
+      expect(vi.mocked(PaymentService.upsertCustomer)).not.toHaveBeenCalled();
+      expect(vi.mocked(Sentry.captureException)).not.toHaveBeenCalled();
+    });
   });
 
   describe("delete", () => {

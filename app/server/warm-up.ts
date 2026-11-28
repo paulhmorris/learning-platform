@@ -1,5 +1,6 @@
 import { db } from "~/integrations/db.server";
 import { redis } from "~/integrations/redis.server";
+import { Sentry } from "~/integrations/sentry";
 
 /**
  * Opens the database and Redis connections while the server build loads, so the first request
@@ -7,6 +8,6 @@ import { redis } from "~/integrations/redis.server";
  * because the first real query reports them.
  */
 export function warmUpConnections() {
-  void db.$queryRaw`SELECT 1`.catch(() => undefined);
+  void Sentry.suppressTracing(() => db.$queryRaw`SELECT 1`).catch(() => undefined);
   void redis.ping().catch(() => undefined);
 }

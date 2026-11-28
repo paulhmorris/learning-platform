@@ -1,4 +1,5 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
+import { isClerkAPIResponseError } from "@clerk/shared/error";
 import { ActionFunctionArgs } from "react-router";
 
 import { SERVER_CONFIG } from "~/config.server";
@@ -49,6 +50,10 @@ export async function action(args: ActionFunctionArgs) {
         }
       }
     } catch (error) {
+      if (isClerkAPIResponseError(error) && error.status === 404) {
+        logger.warn(`User ${event.data.id} was deleted before the ${eventType} webhook ran`, { eventType });
+        return Responses.ok();
+      }
       Sentry.captureException(error, { extra: { eventType, userId: event.data.id } });
       logger.error(`Error creating user in stripe from Clerk webhook event ${eventType}`, { eventType });
 
