@@ -30,12 +30,12 @@ export function PreviewSectionLesson(props: SectionLessonProps) {
   // Tracks the timer value from <ProgressTimer /> for a more reactive progress circle
   const [clientProgressPercentage, setClientProgressPercentage] = React.useState<number | null>(null);
 
+  if (locked) {
+    return <LessonLocked lesson={lesson} />;
+  }
+
   // Umtimed states
   if (!isTimed) {
-    if (locked) {
-      return <LessonLocked lesson={lesson} />;
-    }
-
     return (
       <div className={cn("-my-1 block rounded-lg py-1")}>
         <SectionItemContainer>
@@ -50,7 +50,7 @@ export function PreviewSectionLesson(props: SectionLessonProps) {
   }
 
   // Unstarted state
-  if (!userProgress && !locked) {
+  if (!userProgress) {
     return (
       <div className={cn("-my-1 block rounded-lg py-1")}>
         <SectionItemContainer>
@@ -93,10 +93,5 @@ export function PreviewSectionLesson(props: SectionLessonProps) {
 
   if (userProgress?.isCompleted) {
     return <PreviewCompleted lesson={lesson} />;
-  }
-
-  // Locked state
-  if (locked) {
-    return <LessonLocked lesson={lesson} />;
   }
 }

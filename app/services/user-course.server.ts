@@ -37,6 +37,14 @@ export const UserCourseService = {
     }
   },
 
+  hasPurchased: async (userId: string, courseId: string) => {
+    const userCourse = await db.userCourse.findUnique({
+      where: { userId_courseId: { userId, courseId } },
+      select: { id: true },
+    });
+    return Boolean(userCourse);
+  },
+
   getByUserIdAndCourseIdWithCertificate: async (userId: string, courseId: string) => {
     logger.debug(`Fetching course ${courseId} with certificate`, { userId });
     try {

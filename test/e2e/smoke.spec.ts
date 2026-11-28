@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures/authenticated";
-import { resetProgressForUser } from "./helpers/progress";
+import { getCourseLayoutForE2E, resetProgressForUser } from "./helpers/progress";
 
 test.use({ colorScheme: "light" });
 
@@ -49,14 +49,18 @@ test.describe("Smoke Test", () => {
     await expect(page.getByRole("heading", { name: listStartTitleText, level: 1 })).toBeVisible();
   });
 
-  test("All lessons after the first one are locked", async ({ page }) => {
+  test("All lessons after the first one are locked, except free previews", async ({ page }) => {
+    const course = await getCourseLayoutForE2E();
+    const [, ...laterLessons] = course.attributes.sections.flatMap((s) => s.lessons?.data ?? []);
+    const freePreviewCount = laterLessons.filter((l) => l.attributes.allows_free_preview).length;
+
     await page.goto("/preview", { waitUntil: "domcontentloaded" });
 
     const upNextSection = page.getByRole("heading", { name: "Up next:" }).locator("..");
     const unlockedLessons = page.locator('li[data-locked="false"]');
 
     await expect(upNextSection.getByRole("link", { name: "Start" })).toBeVisible();
-    await expect(unlockedLessons).toHaveCount(1);
+    await expect(unlockedLessons).toHaveCount(1 + freePreviewCount);
   });
 
   test("User can access account page", async ({ page }) => {

@@ -17,18 +17,6 @@ vi.mock("~/integrations/db.server", () => ({
   },
 }));
 
-vi.mock("~/services/cache.server", () => ({
-  CacheService: {
-    get: vi.fn(),
-    set: vi.fn(),
-    delete: vi.fn(),
-  },
-  CacheKeys: {
-    quizProgress: (userId: string, quizId: number) => `progress:quiz:${userId}:${quizId}`,
-    quizProgressAll: (userId: string) => `progress:quiz:all:${userId}`,
-  },
-}));
-
 vi.mock("~/integrations/logger.server", () => ({
   createLogger: () => ({ info: vi.fn(), error: vi.fn(), debug: vi.fn(), warn: vi.fn() }),
 }));
@@ -39,13 +27,11 @@ vi.mock("~/integrations/sentry", () => ({
 
 import { cms } from "~/integrations/cms.server";
 import { db } from "~/integrations/db.server";
-import { CacheService } from "~/services/cache.server";
 
 import { QuizService } from "./quiz.server";
 
 const mockCms = vi.mocked(cms, true);
 const mockDb = vi.mocked(db, true);
-const mockCache = vi.mocked(CacheService, true);
 
 describe("QuizService", () => {
   beforeEach(() => {
@@ -91,23 +77,19 @@ describe("QuizService", () => {
   });
 
   describe("resetAllProgress", () => {
-    it("deletes cache and all quiz progress", async () => {
-      mockCache.delete.mockResolvedValue(undefined);
+    it("deletes all quiz progress", async () => {
       mockDb.userQuizProgress.deleteMany.mockResolvedValue({ count: 3 });
 
       await QuizService.resetAllProgress("u1");
-      expect(mockCache.delete).toHaveBeenCalled();
       expect(mockDb.userQuizProgress.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
     });
   });
 
   describe("resetProgress", () => {
-    it("deletes cache and specific quiz progress in parallel", async () => {
-      mockCache.delete.mockResolvedValue(undefined);
+    it("deletes specific quiz progress", async () => {
       mockDb.userQuizProgress.delete.mockResolvedValue({} as never);
 
       await QuizService.resetProgress(1, "u1");
-      expect(mockCache.delete).toHaveBeenCalled();
       expect(mockDb.userQuizProgress.delete).toHaveBeenCalledWith({
         where: { userId_quizId: { quizId: 1, userId: "u1" } },
       });

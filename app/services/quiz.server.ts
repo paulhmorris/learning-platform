@@ -2,11 +2,9 @@ import { cms } from "~/integrations/cms.server";
 import { db } from "~/integrations/db.server";
 import { createLogger } from "~/integrations/logger.server";
 import { Sentry } from "~/integrations/sentry";
-import { CacheKeys, CacheService } from "~/services/cache.server";
 import { APIResponseCollection, APIResponseData } from "~/types/utils";
 
 const logger = createLogger("QuizService");
-const PROGRESS_CACHE_TTL = 22; // 22 seconds
 
 export const QuizService = {
   async getById(quizId: string | number) {
@@ -65,10 +63,7 @@ export const QuizService = {
 
   async resetAllProgress(userId: string) {
     try {
-      return await Promise.all([
-        CacheService.delete(CacheKeys.quizProgressAll(userId)),
-        db.userQuizProgress.deleteMany({ where: { userId } }),
-      ]);
+      return await db.userQuizProgress.deleteMany({ where: { userId } });
     } catch (error) {
       Sentry.captureException(error);
       logger.error("Failed to reset all quiz progress", { userId });
@@ -78,10 +73,7 @@ export const QuizService = {
 
   async resetProgress(quizId: number, userId: string) {
     try {
-      return await Promise.all([
-        CacheService.delete(CacheKeys.quizProgress(userId, quizId)),
-        db.userQuizProgress.delete({ where: { userId_quizId: { quizId, userId } } }),
-      ]);
+      return await db.userQuizProgress.delete({ where: { userId_quizId: { quizId, userId } } });
     } catch (error) {
       Sentry.captureException(error);
       logger.error(`Failed to reset quiz ${quizId} progress`, { userId, quizId });
@@ -119,14 +111,11 @@ export const QuizService = {
 
   async markAsPassed(quizId: number, userId: string, score: number) {
     try {
-      const progress = await db.userQuizProgress.upsert({
+      return await db.userQuizProgress.upsert({
         where: { userId_quizId: { quizId, userId } },
         create: { quizId, userId, score, isCompleted: true },
         update: { score, isCompleted: true },
       });
-      await CacheService.set(CacheKeys.quizProgress(userId, quizId), progress, { ex: PROGRESS_CACHE_TTL });
-      await CacheService.delete(CacheKeys.quizProgressAll(userId));
-      return progress;
     } catch (error) {
       Sentry.captureException(error);
       logger.error(`Failed to mark quiz ${quizId} as passed`, { userId, quizId });

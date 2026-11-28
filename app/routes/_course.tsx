@@ -1,7 +1,14 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 import { RedirectToSignIn, SignedIn, SignedOut } from "@clerk/react-router";
 import { useEffect, useRef, useState } from "react";
-import { LoaderFunctionArgs, Outlet, useLoaderData, useNavigate, useParams } from "react-router";
+import {
+  LoaderFunctionArgs,
+  Outlet,
+  ShouldRevalidateFunction,
+  useLoaderData,
+  useNavigate,
+  useParams,
+} from "react-router";
 import { toast } from "sonner";
 import { useIsClient, useMediaQuery } from "usehooks-ts";
 
@@ -19,7 +26,7 @@ import { createLogger } from "~/integrations/logger.server";
 import { Sentry } from "~/integrations/sentry";
 import { HttpHeaders, isResponseLike } from "~/lib/responses.server";
 import { Toasts } from "~/lib/toast.server";
-import { cn, getCourseLayoutValues, getLessonsInOrder } from "~/lib/utils";
+import { cn, getCourseLayoutValues, getLessonsInOrder, getLockedLessonIds } from "~/lib/utils";
 import { CourseService } from "~/services/course.server";
 import { SessionService } from "~/services/session.server";
 import { UserCourseService } from "~/services/user-course.server";
@@ -68,10 +75,18 @@ export async function loader(args: LoaderFunctionArgs) {
   }
 }
 
+/** Progress pings fire every 30s and nothing this loader returns depends on progress. */
+export const shouldRevalidate: ShouldRevalidateFunction = ({ formAction, defaultShouldRevalidate }) => {
+  if (formAction?.includes("/api/progress")) {
+    return false;
+  }
+  return defaultShouldRevalidate;
+};
+
 export function headers() {
   if (process.env.NODE_ENV === "development") return {};
   return {
-    [HttpHeaders.CacheControl]: "public, s-maxage=60, max-age=60, stale-while-revalidate=300",
+    [HttpHeaders.CacheControl]: "private, no-store",
   };
 }
 
@@ -87,12 +102,15 @@ export default function CourseLayout() {
   const hasAccess = userCourseIds.includes(linkedCourse.id);
   const activeSectionRef = useRef<HTMLLIElement>(null);
 
+  const lessons = getLessonsInOrder({ course, progress: lessonProgress });
+  const isOnFreePreviewLesson = lessons.some((l) => l.slug === params.lessonSlug?.toLowerCase() && l.allowsFreePreview);
+
   useEffect(() => {
-    if (!hasAccess) {
+    if (!hasAccess && !isOnFreePreviewLesson) {
       toast.error("You do not have access to this course. Please purchase it to continue.");
       void navigate("/preview");
     }
-  }, [hasAccess, linkedCourse.id, navigate]);
+  }, [hasAccess, isOnFreePreviewLesson, navigate]);
 
   // Auto-scroll to active section when collapsed on mobile
   useEffect(() => {
@@ -109,8 +127,8 @@ export default function CourseLayout() {
     setIsShowingMore((prev) => !prev);
   }
 
-  const lessons = getLessonsInOrder({ course, progress: lessonProgress });
   const { sections } = course.attributes;
+  const lockedLessonIds = getLockedLessonIds({ course, lessons, quizProgress, hasAccess });
 
   const {
     nextLesson,
@@ -123,7 +141,6 @@ export default function CourseLayout() {
     activeLessonProgress,
     totalProgressInSeconds,
     totalDurationInSeconds,
-    lastCompletedLessonIndex,
   } = getCourseLayoutValues({
     lessons,
     params,
@@ -171,15 +188,14 @@ export default function CourseLayout() {
                       }
                       return true;
                     })
-                    .map((section, section_index) => {
+                    .map((section) => {
                       const durationInSeconds = section.lessons?.data.reduce(
                         (acc, curr) => Math.ceil((curr.attributes.required_duration_in_seconds ?? 0) + acc),
                         0,
                       );
 
-                      const isQuizLocked = lessons
-                        .filter((l) => l.sectionId === section.id)
-                        .some((l) => !l.isCompleted);
+                      const isQuizLocked =
+                        !hasAccess || lessons.filter((l) => l.sectionId === section.id).some((l) => !l.isCompleted);
                       const shouldShowQuizInSection = isCollapsed ? isQuizActive || !isQuizLocked : true;
                       const isActiveSection = section.id === activeSection?.id;
 
@@ -212,22 +228,7 @@ export default function CourseLayout() {
                                   return true;
                                 })
                                 .map((l) => {
-                                  const lessonIndex = lessons.findIndex((li) => li.uuid === l.attributes.uuid);
-
-                                  // Lock the lesson if the previous section's quiz is not completed
-                                  const previousSection =
-                                    section_index > 0 ? course.attributes.sections[section_index - 1] : null;
-                                  const previousSectionQuiz = previousSection?.quiz;
-                                  const previousSectionQuizIsCompleted = quizProgress.find(
-                                    (p) => p.isCompleted && p.quizId === previousSectionQuiz?.data?.id,
-                                  );
-
-                                  const previousLessonIsCompleted = lessons[lessonIndex - 1]?.isCompleted;
-                                  const isLessonLocked =
-                                    (!hasAccess || // user doesn't have access
-                                      (lessonIndex > 0 && !previousLessonIsCompleted)) ?? // Previous lesson is not completed
-                                    (previousSectionQuiz?.data && !previousSectionQuizIsCompleted) ?? // Previous section quiz is not completed
-                                    (!isCourseCompleted && lessonIndex > lastCompletedLessonIndex + 1); // Course is not completed and lesson index is greater than last completed lesson index + 1
+                                  const isLessonLocked = lockedLessonIds.has(l.id);
 
                                   return (
                                     <li data-locked={isLessonLocked} key={`lesson-${l.attributes.uuid}`}>

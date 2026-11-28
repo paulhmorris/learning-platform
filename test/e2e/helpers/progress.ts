@@ -3,8 +3,6 @@ import { CourseService } from "~/services/course.server";
 import { ProgressService } from "~/services/progress.server";
 import { QuizService } from "~/services/quiz.server";
 
-import { invalidateAllProgressCacheForUser, invalidateLessonProgressCache, invalidateQuizProgressCache } from "./cache";
-
 export async function getCourseLayoutForE2E() {
   const course = await db.course.findFirst();
   if (!course) {
@@ -67,29 +65,23 @@ export async function cleanupUserCourseData(userId: string) {
     QuizService.resetAllProgress(userId),
     db.userCourse.deleteMany({ where: { userId } }),
   ]);
-  await invalidateAllProgressCacheForUser(userId);
 }
 
 export async function resetProgressForUser(userId: string) {
   await Promise.all([ProgressService.resetAllLesson(userId), QuizService.resetAllProgress(userId)]);
-  await invalidateAllProgressCacheForUser(userId);
 }
 
 export async function markLessonCompleteForUser(
   userId: string,
   lesson: { id: number; attributes: { required_duration_in_seconds?: number | null } },
 ) {
-  const progress = await ProgressService.markComplete({
+  return ProgressService.markComplete({
     userId,
     lessonId: lesson.id,
     requiredDurationInSeconds: lesson.attributes.required_duration_in_seconds ?? undefined,
   });
-  await invalidateLessonProgressCache(userId, lesson.id);
-  return progress;
 }
 
 export async function markQuizPassedForUser(userId: string, quizId: number, score = 100) {
-  const progress = await QuizService.markAsPassed(quizId, userId, score);
-  await invalidateQuizProgressCache(userId, quizId);
-  return progress;
+  return QuizService.markAsPassed(quizId, userId, score);
 }

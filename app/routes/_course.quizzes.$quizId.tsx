@@ -130,7 +130,7 @@ export async function action(args: ActionFunctionArgs) {
 }
 
 export default function Quiz() {
-  const { course } = useCourseData();
+  const { course, linkedCourse, userCourseIds } = useCourseData();
   const { quiz, progress } = useLoaderData<typeof loader>();
   const { lessonProgress, isError, refetch } = useProgress();
   const actionData = useActionData<typeof action>();
@@ -168,7 +168,9 @@ export default function Quiz() {
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   const quizSection = course.attributes.sections.find((s) => s.quiz?.data?.id === quiz.id);
   // Quiz is locked if any lesson in the quiz section is not completed
-  const isQuizLocked = lessons.filter((l) => l.sectionId === quizSection?.id).some((l) => !l.isCompleted);
+  const isQuizLocked =
+    !userCourseIds.includes(linkedCourse.id) ||
+    lessons.filter((l) => l.sectionId === quizSection?.id).some((l) => !l.isCompleted);
 
   useEffect(() => {
     if (trackedStartRef.current || isQuizLocked || isError) return;

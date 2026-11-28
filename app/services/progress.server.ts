@@ -1,12 +1,8 @@
-import { UserLessonProgress, UserQuizProgress } from "~/generated/prisma/client";
 import { db } from "~/integrations/db.server";
 import { createLogger } from "~/integrations/logger.server";
 import { SUBMIT_INTERVAL_MS } from "~/routes/api.progress";
-import { CacheKeys, CacheService } from "~/services/cache.server";
 
 const logger = createLogger("ProgressService");
-
-const PROGRESS_CACHE_TTL = 22; // 22 seconds
 
 export const ProgressService = {
   async incrementProgress(userId: string, lessonId: number) {
@@ -16,84 +12,38 @@ export const ProgressService = {
       update: { durationInSeconds: { increment: SUBMIT_INTERVAL_MS / 1_000 } },
     });
     logger.debug(`Incremented progress to ${progress.durationInSeconds} seconds`, { userId, lessonId });
-    await CacheService.set(CacheKeys.lessonProgress(userId, lessonId), progress, { ex: PROGRESS_CACHE_TTL });
     return progress;
   },
 
   async getByLessonId(userId: string, lessonId: number) {
-    const cachedProgress = await CacheService.get<UserLessonProgress>(CacheKeys.lessonProgress(userId, lessonId));
-    if (cachedProgress) {
-      logger.debug(`Returning cached lesson progress for lesson ${lessonId}`, { userId });
-      return cachedProgress;
-    }
-    const progress = await db.userLessonProgress.findUnique({ where: { userId_lessonId: { lessonId, userId } } });
-    if (progress) {
-      await CacheService.set(CacheKeys.lessonProgress(userId, lessonId), progress, { ex: PROGRESS_CACHE_TTL });
-    }
-    logger.debug(`Returning lesson progress for lesson ${lessonId}`, { userId });
-    return progress;
+    return db.userLessonProgress.findUnique({ where: { userId_lessonId: { lessonId, userId } } });
   },
 
   async getByQuizId(userId: string, quizId: number) {
-    logger.debug(`Retrieving quiz progress for quiz ${quizId}`, { userId });
-    const cachedProgress = await CacheService.get<UserQuizProgress>(CacheKeys.quizProgress(userId, quizId));
-    if (cachedProgress) {
-      logger.debug(`Returning cached quiz progress for quiz ${quizId}`, { userId });
-      return cachedProgress;
-    }
-    const progress = await db.userQuizProgress.findUnique({ where: { userId_quizId: { userId, quizId } } });
-    if (progress) {
-      await CacheService.set(CacheKeys.quizProgress(userId, quizId), progress, { ex: PROGRESS_CACHE_TTL });
-    }
-    logger.debug(`Returning quiz progress for quiz ${quizId}`, { userId });
-    return progress;
+    return db.userQuizProgress.findUnique({ where: { userId_quizId: { userId, quizId } } });
   },
 
   async getAllLesson(userId: string) {
-    logger.debug("Retrieving all lesson progress", { userId });
-    const cachedProgress = await CacheService.get<Array<UserLessonProgress>>(CacheKeys.lessonProgressAll(userId));
-    if (cachedProgress) {
-      logger.debug("Returning cached lesson progress for all lessons", { userId });
-      return cachedProgress;
-    }
-    const progress = await db.userLessonProgress.findMany({
+    return db.userLessonProgress.findMany({
       select: { isCompleted: true, durationInSeconds: true, lessonId: true },
       where: { userId },
     });
-    if (progress.length) {
-      await CacheService.set(CacheKeys.lessonProgressAll(userId), progress, { ex: PROGRESS_CACHE_TTL });
-    }
-    logger.debug("Returning lesson progress for all lessons", { userId });
-    return progress;
   },
 
   async getAllQuiz(userId: string) {
-    logger.debug("Retrieving all quiz progress", { userId });
-    const cachedProgress = await CacheService.get<Array<UserQuizProgress>>(CacheKeys.quizProgressAll(userId));
-    if (cachedProgress) {
-      logger.debug("Returning cached quiz progress for all quizzes", { userId });
-      return cachedProgress;
-    }
-    const progress = await db.userQuizProgress.findMany({
+    return db.userQuizProgress.findMany({
       select: { isCompleted: true, score: true, quizId: true },
       where: { userId },
     });
-    if (progress.length) {
-      await CacheService.set(CacheKeys.quizProgressAll(userId), progress, { ex: PROGRESS_CACHE_TTL });
-    }
-    logger.debug("Returning quiz progress for all quizzes", { userId });
-    return progress;
   },
 
   async resetAllLesson(userId: string) {
     logger.info("Resetting all lesson progress", { userId });
-    await CacheService.delete(CacheKeys.lessonProgressAll(userId));
     return db.userLessonProgress.deleteMany({ where: { userId } });
   },
 
   async resetLesson(lessonId: number, userId: string) {
     logger.info(`Resetting lesson ${lessonId} progress`, { userId, lessonId });
-    await CacheService.delete(CacheKeys.lessonProgress(userId, lessonId));
     return db.userLessonProgress.delete({
       where: {
         userId_lessonId: { lessonId, userId },
@@ -143,8 +93,6 @@ export const ProgressService = {
         isCompleted: true,
       },
     });
-    await CacheService.set(CacheKeys.lessonProgress(data.userId, data.lessonId), progress, { ex: PROGRESS_CACHE_TTL });
-    await CacheService.delete(CacheKeys.lessonProgressAll(data.userId));
     logger.info(`Marked lesson ${data.lessonId} as complete`, { userId: data.userId, lessonId: data.lessonId });
     return progress;
   },

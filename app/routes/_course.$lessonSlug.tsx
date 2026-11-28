@@ -3,16 +3,19 @@ import { LoaderFunctionArgs, ShouldRevalidateFunction, useLoaderData } from "rea
 import invariant from "tiny-invariant";
 
 import { PageTitle } from "~/components/common/page-title";
+import { CoursePurchaseCTA } from "~/components/course/course-purchase-cta";
 import { ErrorComponent } from "~/components/error-component";
 import { LessonContentRenderer } from "~/components/lesson/lesson-content-renderer";
 import { LessonProgressBar } from "~/components/lesson/lesson-progress-bar";
 import { MarkCompleteButton } from "~/components/lesson/mark-complete-button";
-import { useCourseData } from "~/hooks/useCourseData";
+import { useCourseData, useHasCourseAccess } from "~/hooks/useCourseData";
 import { useProgress } from "~/hooks/useProgress";
 import { createLogger } from "~/integrations/logger.server";
 import { Analytics } from "~/integrations/mixpanel.client";
 import { Sentry } from "~/integrations/sentry";
-import { HttpHeaders, Responses } from "~/lib/responses.server";
+import { HttpHeaders, isResponseLike, Responses } from "~/lib/responses.server";
+import { Toasts } from "~/lib/toast.server";
+import { LessonAccessService } from "~/services/lesson-access.server";
 import { LessonService } from "~/services/lesson.server";
 import { SessionService } from "~/services/session.server";
 
@@ -27,7 +30,7 @@ export const shouldRevalidate: ShouldRevalidateFunction = ({ formAction, default
 
 export function headers() {
   return {
-    [HttpHeaders.CacheControl]: "public, s-maxage=300, max-age=300, stale-while-revalidate=86400",
+    [HttpHeaders.CacheControl]: "private, no-store",
   };
 }
 
@@ -38,9 +41,21 @@ export async function loader(args: LoaderFunctionArgs) {
     const lessonSlug = args.params.lessonSlug;
     invariant(lessonSlug, "Lesson slug is required");
 
+    const { host } = new URL(args.request.url);
+    const { canOpen } = await LessonAccessService.getAccess({ userId, host, lesson: { slug: lessonSlug } });
+    if (!canOpen) {
+      throw await Toasts.redirectWithError("/preview", {
+        message: "This lesson is locked",
+        description: "Complete the previous lessons and quizzes to unlock it.",
+      });
+    }
+
     const lesson = await LessonService.getBySlugWithContent(lessonSlug);
     return { lesson };
   } catch (error) {
+    if (isResponseLike(error)) {
+      throw error;
+    }
     logger.error(`Error loading lesson data for slug ${args.params.lessonSlug}`, {
       lessonSlug: args.params.lessonSlug,
     });
@@ -53,6 +68,7 @@ export default function Course() {
   const { lessonProgress } = useProgress();
   const { course } = useCourseData();
   const { lesson } = useLoaderData<typeof loader>();
+  const hasAccess = useHasCourseAccess();
   const trackedStartRef = useRef(false);
   const trackedCompleteRef = useRef(false);
 
@@ -97,16 +113,22 @@ export default function Course() {
     <>
       <title>{`${lesson.attributes.title} | ${course.attributes.title}`}</title>
       <PageTitle>{lesson.attributes.title}</PageTitle>
-      <div className="my-4 lg:hidden">
-        <LessonProgressBar
-          duration={lesson.attributes.required_duration_in_seconds ?? 0}
-          progress={progress?.durationInSeconds ?? 0}
-        />
-      </div>
+      {hasAccess ? (
+        <div className="my-4 lg:hidden">
+          <LessonProgressBar
+            duration={lesson.attributes.required_duration_in_seconds ?? 0}
+            progress={progress?.durationInSeconds ?? 0}
+          />
+        </div>
+      ) : null}
       <div className="mt-8">
         <LessonContentRenderer content={lesson.attributes.content} />
       </div>
-      {!isTimed ? (
+      {!hasAccess ? (
+        <div className="mt-12">
+          <CoursePurchaseCTA title="Enroll to track your progress and unlock the full course." />
+        </div>
+      ) : !isTimed ? (
         <div className="mt-12 flex w-full justify-center">
           <MarkCompleteButton lessonId={lesson.id} isCompleted={Boolean(progress?.isCompleted)} />
         </div>

@@ -5,6 +5,7 @@ import { useCountdown } from "react-timing-hooks";
 import { toast } from "sonner";
 
 import { UserLessonProgress } from "~/generated/prisma/browser";
+import { useHasCourseAccess } from "~/hooks/useCourseData";
 import { cn, formatSeconds } from "~/lib/utils";
 import { SUBMIT_INTERVAL_MS } from "~/routes/api.progress";
 import { APIResponseData } from "~/types/utils";
@@ -15,7 +16,15 @@ interface Props {
   setClientProgressPercentage: (percentage: number) => void;
 }
 
-export function ProgressTimer({ lesson, progress, setClientProgressPercentage }: Props) {
+export function ProgressTimer(props: Props) {
+  const hasAccess = useHasCourseAccess();
+  if (!hasAccess) {
+    return <span aria-label="Previewing this lesson">Preview</span>;
+  }
+  return <LessonCountdown {...props} />;
+}
+
+function LessonCountdown({ lesson, progress, setClientProgressPercentage }: Props) {
   // const progress = useLessonProgress(lesson.id);
   const duration = lesson.attributes.required_duration_in_seconds ?? 0;
   const fetcher = useFetcher();
@@ -62,7 +71,12 @@ export function ProgressTimer({ lesson, progress, setClientProgressPercentage }:
         toast.info(message, { description, icon: <IconInfoCircleFilled className="size-5" /> });
         break;
       case "error":
-        toast.error(message, { description, icon: <IconAlertCircleFilled className="size-5" />, duration: Infinity });
+        toast.error(message, {
+          id: message,
+          description,
+          icon: <IconAlertCircleFilled className="size-5" />,
+          duration: Infinity,
+        });
         break;
     }
   }, [fetcher.data]);

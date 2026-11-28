@@ -30,6 +30,7 @@ describe("CourseUpNext", () => {
     isCompleted: false,
     isTimed: true,
     hasVideo: true,
+    allowsFreePreview: false,
     requiredDurationInSeconds: 120,
     progressDuration: 0,
     ...overrides,

@@ -7,6 +7,7 @@ import { Sentry } from "~/integrations/sentry";
 import { isResponseLike } from "~/lib/responses.server";
 import { Toasts } from "~/lib/toast.server";
 import { number } from "~/schemas/fields";
+import { LessonAccessService } from "~/services/lesson-access.server";
 import { LessonService } from "~/services/lesson.server";
 import { ProgressService } from "~/services/progress.server";
 import { SessionService } from "~/services/session.server";
@@ -77,13 +78,41 @@ export async function action(args: ActionFunctionArgs) {
   const { lessonId, intent } = result.data;
 
   try {
-    const duration = await LessonService.getDuration(lessonId);
+    const [duration, progress] = await Promise.all([
+      LessonService.getDuration(lessonId),
+      ProgressService.getByLessonId(user.id, lessonId),
+    ]);
+
+    // An existing row was access-checked when it was created.
+    if (intent === "mark-complete" || !progress) {
+      const { host } = new URL(args.request.url);
+      const { canOpen, hasPurchased } = await LessonAccessService.getAccess({
+        userId: user.id,
+        host,
+        lesson: { id: lessonId },
+      });
+      // Free preview lessons open without a purchase, but progress is only tracked for buyers.
+      if (!canOpen || !hasPurchased) {
+        return data(
+          {
+            progress: null,
+            toast: {
+              type: "error" as const,
+              message: hasPurchased ? "This lesson is locked." : "Enroll to track your progress.",
+              description: hasPurchased
+                ? "Complete the previous lessons and quizzes to unlock it."
+                : "Progress isn't saved while previewing a lesson.",
+            },
+          },
+          { status: 403 },
+        );
+      }
+    }
 
     // Lessons without required durations
     if (intent === "mark-complete" && !duration) {
-      const progress = await ProgressService.markComplete({ userId: user.id, lessonId });
       return data({
-        progress,
+        progress: await ProgressService.markComplete({ userId: user.id, lessonId }),
         toast: {
           type: "success" as const,
           message: "Lesson completed!",
@@ -92,7 +121,6 @@ export async function action(args: ActionFunctionArgs) {
       });
     }
 
-    const progress = await ProgressService.getByLessonId(user.id, lessonId);
     if (!duration) {
       return { progress };
     }

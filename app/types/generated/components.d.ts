@@ -1,4 +1,4 @@
-import type { Attribute, Schema } from "@strapi/types";
+import type { Schema, Attribute } from "@strapi/types";
 
 export interface BlocksAudio extends Schema.Component {
   collectionName: "components_blocks_audio";
@@ -34,7 +34,7 @@ export interface BlocksSlideshow extends Schema.Component {
     icon: "grid";
   };
   attributes: {
-    images: Attribute.Media<_, Utils.Expression.True> & Attribute.Required;
+    images: Attribute.Media<undefined, true> & Attribute.Required;
   };
 }
 
@@ -145,12 +145,14 @@ export interface PageContentModuleCard extends Schema.Component {
   info: {
     displayName: "Module Card";
     icon: "";
+    description: "";
   };
   attributes: {
     title: Attribute.String;
     subtitle: Attribute.String;
     description: Attribute.String;
     button_text: Attribute.String;
+    button_href: Attribute.String & Attribute.Required;
   };
 }
 
