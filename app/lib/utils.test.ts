@@ -2,6 +2,9 @@ import type { Attribute } from "@strapi/types";
 
 import {
   formatSeconds,
+  getLessonsInOrder,
+  getLockedLessonIds,
+  getPreviewValues,
   getStrapiImgSrcSetAndSizes,
   hexToPartialHSL,
   normalizeSeconds,
@@ -71,5 +74,99 @@ describe("hexToPartialHSL", () => {
     expect(hexToPartialHSL("#ff0000")).toBe("0 100% 50%");
     expect(hexToPartialHSL("#00ff00")).toBe("120 100% 50%");
     expect(hexToPartialHSL("#0000ff")).toBe("240 100% 50%");
+  });
+});
+
+/** Section 1: lessons 1, 2 + quiz 100. Section 2: lessons 3, 4 + quiz 200. Section 3: lesson 5. */
+function makeCourse({ freePreview = [] as Array<number>, extraSections = [] as Array<unknown> } = {}) {
+  const lesson = (id: number) => ({
+    id,
+    attributes: {
+      title: `Lesson ${id}`,
+      slug: `lesson-${id}`,
+      uuid: `uuid-${id}`,
+      has_video: false,
+      allows_free_preview: freePreview.includes(id),
+    },
+  });
+  return {
+    id: 1,
+    attributes: {
+      sections: [
+        { id: 1, title: "S1", lessons: { data: [lesson(1), lesson(2)] }, quiz: { data: { id: 100, attributes: {} } } },
+        { id: 2, title: "S2", lessons: { data: [lesson(3), lesson(4)] }, quiz: { data: { id: 200, attributes: {} } } },
+        { id: 3, title: "S3", lessons: { data: [lesson(5)] } },
+        ...extraSections.map((lessons, idx) => ({ id: 10 + idx, title: "Extra", lessons: { data: lessons } })),
+      ],
+    },
+  } as unknown as Parameters<typeof getLockedLessonIds>[0]["course"];
+}
+
+function makeState({ completed = [] as Array<number>, passedQuizzes = [] as Array<number>, course = makeCourse() }) {
+  const lessonProgress = completed.map((lessonId) => ({ lessonId, isCompleted: true, durationInSeconds: null }));
+  return {
+    course,
+    lessonProgress,
+    lessons: getLessonsInOrder({ course, progress: lessonProgress }),
+    quizProgress: passedQuizzes.map((quizId) => ({ quizId, isCompleted: true })),
+  };
+}
+
+describe("getLockedLessonIds", () => {
+  function locked({ hasAccess = true, ...args }: Parameters<typeof makeState>[0] & { hasAccess?: boolean }) {
+    return [...getLockedLessonIds({ ...makeState(args), hasAccess })].toSorted();
+  }
+
+  it("only opens the first lesson for a new buyer", () => {
+    expect(locked({})).toEqual([2, 3, 4, 5]);
+  });
+
+  it("opens the next lesson after completing the previous one", () => {
+    expect(locked({ completed: [1] })).toEqual([3, 4, 5]);
+  });
+
+  it("keeps the next section locked until the previous section quiz is passed", () => {
+    expect(locked({ completed: [1, 2] })).toEqual([3, 4, 5]);
+    expect(locked({ completed: [1, 2], passedQuizzes: [100] })).toEqual([4, 5]);
+  });
+
+  it("blocks on any earlier unpassed quiz, not just the previous section's", () => {
+    expect(locked({ completed: [1, 2, 3, 4], passedQuizzes: [200] })).toEqual([5]);
+    expect(locked({ completed: [1, 2, 3, 4], passedQuizzes: [100, 200] })).toEqual([]);
+  });
+
+  it("locks everything without access except free preview lessons", () => {
+    expect(locked({ hasAccess: false })).toEqual([1, 2, 3, 4, 5]);
+    expect(locked({ hasAccess: false, completed: [1], course: makeCourse({ freePreview: [4] }) })).toEqual([
+      1, 2, 3, 5,
+    ]);
+  });
+
+  it("always opens free preview lessons, even out of order", () => {
+    expect(locked({ course: makeCourse({ freePreview: [4] }) })).toEqual([2, 3, 5]);
+  });
+
+  it("does not let a completed free preview lesson skip earlier lessons", () => {
+    expect(locked({ completed: [3], course: makeCourse({ freePreview: [3] }) })).toEqual([2, 4, 5]);
+  });
+
+  it("keeps completed lessons open for buyers even if an earlier one is incomplete", () => {
+    expect(locked({ completed: [1, 4] })).toEqual([3, 5]);
+  });
+
+  it("judges a lesson reused in a later section by its first position", () => {
+    const course = makeCourse({ extraSections: [[{ id: 2, attributes: { slug: "lesson-2", uuid: "uuid-2" } }]] });
+    expect(locked({ completed: [1], course })).toEqual([3, 4, 5]);
+  });
+});
+
+describe("getPreviewValues nextQuiz", () => {
+  it("points at the earliest unpassed quiz before any incomplete lesson", () => {
+    const state = makeState({ completed: [1, 2, 3, 4], passedQuizzes: [200] });
+    expect(getPreviewValues(state).nextQuiz?.id).toBe(100);
+  });
+
+  it("is null while the current section has incomplete lessons", () => {
+    expect(getPreviewValues(makeState({ completed: [1] })).nextQuiz).toBeNull();
   });
 });

@@ -104,7 +104,7 @@ export const CourseService = {
               },
             },
             lessons: {
-              fields: ["title", "slug", "has_video", "uuid", "required_duration_in_seconds"],
+              fields: ["title", "slug", "has_video", "uuid", "required_duration_in_seconds", "allows_free_preview"],
             },
           },
         },

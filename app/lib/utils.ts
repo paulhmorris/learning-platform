@@ -123,10 +123,6 @@ export function hexToPartialHSL(H: string | undefined) {
   return `${h} ${s}% ${l}%`;
 }
 
-const getPreviewValuesCache = new Map<string, GetPreviewValuesReturn>();
-const courseLayoutCache = new Map<string, GetCourseLayoutReturn>();
-const lessonsInOrderCache = new Map<string, Array<LessonInOrder>>();
-
 export function getLessonAttributes(lesson: APIResponseData<"api::lesson.lesson">) {
   const { has_video: hasVideo } = lesson.attributes;
   const isTimed =
@@ -151,15 +147,19 @@ type GetPreviewValuesReturn = {
   isCourseCompleted: boolean;
   totalProgressInSeconds: number;
   totalDurationInSeconds: number;
-  lastCompletedLessonIndex: number;
 };
-export function getPreviewValues(data: GetPreviewValueArgs): GetPreviewValuesReturn {
-  const cacheKey = JSON.stringify(data);
-
-  if (getPreviewValuesCache.has(cacheKey)) {
-    return getPreviewValuesCache.get(cacheKey)!;
+/** The first unpassed quiz, if it comes before every incomplete lesson. */
+function getNextQuiz({ course, lessons, quizProgress }: Omit<GetPreviewValueArgs, "lessonProgress">) {
+  for (const section of course.attributes.sections) {
+    if (lessons.some((l) => l.sectionId === section.id && !l.isCompleted)) return null;
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    const quiz = section.quiz?.data;
+    if (quiz && !quizProgress.some((p) => p.quizId === quiz.id && p.isCompleted)) return quiz;
   }
+  return null;
+}
 
+export function getPreviewValues(data: GetPreviewValueArgs): GetPreviewValuesReturn {
   const { lessons, course, quizProgress, lessonProgress } = data;
   const isCourseCompleted =
     lessons.every((l) => l.isCompleted) &&
@@ -167,21 +167,8 @@ export function getPreviewValues(data: GetPreviewValueArgs): GetPreviewValuesRet
       (s) => !s.quiz?.data || quizProgress.some((p) => p.quizId === s.quiz?.data.id && p.isCompleted),
     );
 
-  // Find the index of the next lesson to be completed, or use the first lesson if all are completed
   const nextLessonIndex = lessons.findIndex((l) => !l.isCompleted);
-  const lastCompletedLessonIndex = Math.max(0, nextLessonIndex - 1);
-
-  // Determine if the next content is a quiz and if it's incomplete
-  const lastCompletedLessonSection = course.attributes.sections.find(
-    (s) =>
-      s.lessons?.data.some((l) => l.attributes.uuid === lessons[lastCompletedLessonIndex]?.uuid) &&
-      s.lessons.data.every((l) => lessons.find((li) => li.uuid === l.attributes.uuid)?.isCompleted),
-  );
-  const nextQuiz =
-    lastCompletedLessonSection?.quiz?.data &&
-    !quizProgress.some((p) => p.quizId === lastCompletedLessonSection.quiz?.data.id && p.isCompleted)
-      ? lastCompletedLessonSection.quiz.data
-      : null;
+  const nextQuiz = getNextQuiz({ course, lessons, quizProgress });
 
   // Calculate total progress and duration in seconds, or number of lessons and quizzes
   const numberOfLessons = lessons.length;
@@ -209,18 +196,14 @@ export function getPreviewValues(data: GetPreviewValueArgs): GetPreviewValuesRet
     ? lessons.reduce((acc, curr) => acc + (curr.requiredDurationInSeconds ?? 0), 0)
     : numberOfLessons + numberOfQuizzes;
 
-  const result = {
+  return {
     nextQuiz,
     courseIsTimed,
     nextLessonIndex,
     isCourseCompleted,
     totalProgressInSeconds,
     totalDurationInSeconds: totalLessonDurationInSeconds + totalQuizDurationInSeconds,
-    lastCompletedLessonIndex,
   };
-
-  getPreviewValuesCache.set(cacheKey, result);
-  return result;
 }
 
 interface GetCourseLayoutValueArgs extends GetPreviewValueArgs {
@@ -237,16 +220,9 @@ type GetCourseLayoutReturn = {
   activeLessonProgress: Pick<UserLessonProgress, "lessonId" | "isCompleted" | "durationInSeconds"> | undefined;
   totalProgressInSeconds: number;
   totalDurationInSeconds: number;
-  lastCompletedLessonIndex: number;
 };
 
 export function getCourseLayoutValues(data: GetCourseLayoutValueArgs): GetCourseLayoutReturn {
-  const cacheKey = JSON.stringify(data);
-
-  if (courseLayoutCache.has(cacheKey)) {
-    return courseLayoutCache.get(cacheKey)!;
-  }
-
   const { lessons, course, quizProgress, lessonProgress, params } = data;
   const { sections } = course.attributes;
   const isCourseCompleted =
@@ -254,7 +230,6 @@ export function getCourseLayoutValues(data: GetCourseLayoutValueArgs): GetCourse
     sections.every((s) => !s.quiz?.data || quizProgress.some((p) => p.quizId === s.quiz?.data.id && p.isCompleted));
 
   const nextLessonIndex = lessons.findIndex((l) => !l.isCompleted);
-  const lastCompletedLessonIndex = Math.max(0, nextLessonIndex - 1);
   const nextLesson = lessons[nextLessonIndex] ?? lessons[0];
 
   const isQuizActive = Boolean(params.quizId);
@@ -297,7 +272,7 @@ export function getCourseLayoutValues(data: GetCourseLayoutValueArgs): GetCourse
     ? lessons.reduce((acc, curr) => acc + (curr.requiredDurationInSeconds ?? 0), 0)
     : numberOfLessons + numberOfQuizzes;
 
-  const result = {
+  return {
     nextLesson,
     activeLesson,
     isQuizActive,
@@ -308,23 +283,14 @@ export function getCourseLayoutValues(data: GetCourseLayoutValueArgs): GetCourse
     activeLessonProgress,
     totalProgressInSeconds,
     totalDurationInSeconds: totalLessonDurationInSeconds + totalQuizDurationInSeconds,
-    lastCompletedLessonIndex,
   };
-
-  courseLayoutCache.set(cacheKey, result);
-  return result;
 }
 
 export function getLessonsInOrder(data: {
   course: StrapiResponse<APIResponseData<"api::course.course">>["data"];
   progress: Array<Pick<UserLessonProgress, "lessonId" | "isCompleted" | "durationInSeconds">>;
-}) {
-  const cacheKey = JSON.stringify(data);
-  if (lessonsInOrderCache.has(cacheKey)) {
-    return lessonsInOrderCache.get(cacheKey)!;
-  }
-
-  const result = data.course.attributes.sections.flatMap((section) => {
+}): Array<LessonInOrder> {
+  return data.course.attributes.sections.flatMap((section) => {
     return (
       section.lessons?.data.map((l) => {
         const lessonProgress = data.progress.find((p) => p.lessonId === l.id);
@@ -338,14 +304,13 @@ export function getLessonsInOrder(data: {
           isCompleted: lessonProgress?.isCompleted ?? false,
           isTimed: Boolean(l.attributes.required_duration_in_seconds && l.attributes.required_duration_in_seconds > 0),
           hasVideo: l.attributes.has_video,
+          allowsFreePreview: Boolean(l.attributes.allows_free_preview),
           requiredDurationInSeconds: l.attributes.required_duration_in_seconds,
           progressDuration: lessonProgress?.durationInSeconds,
         };
       }) ?? []
     );
   });
-  lessonsInOrderCache.set(cacheKey, result);
-  return result;
 }
 
 export type LessonInOrder = {
@@ -358,6 +323,42 @@ export type LessonInOrder = {
   isCompleted: boolean;
   isTimed: boolean;
   hasVideo: boolean;
+  allowsFreePreview: boolean;
   requiredDurationInSeconds: number | undefined;
   progressDuration: number | null | undefined;
 };
+
+/**
+ * Lessons unlock in course order: each needs every earlier lesson and every earlier section's quiz completed.
+ * Free preview lessons are open to everyone, and completed lessons stay open to buyers.
+ */
+export function getLockedLessonIds(data: {
+  course: StrapiResponse<APIResponseData<"api::course.course">>["data"];
+  lessons: Array<LessonInOrder>;
+  quizProgress: Array<Pick<UserQuizProgress, "quizId" | "isCompleted">>;
+  hasAccess: boolean;
+}) {
+  const { course, lessons, quizProgress, hasAccess } = data;
+  const locked = new Set<number>();
+  const seen = new Set<number>();
+  let isBlocked = !hasAccess;
+
+  for (const section of course.attributes.sections) {
+    for (const lesson of lessons.filter((l) => l.sectionId === section.id)) {
+      // A lesson reused in several sections is judged at its first position.
+      if (seen.has(lesson.id)) continue;
+      seen.add(lesson.id);
+      const isOpen = lesson.allowsFreePreview || (hasAccess && (lesson.isCompleted || !isBlocked));
+      if (!isOpen) locked.add(lesson.id);
+      if (!lesson.isCompleted) isBlocked = true;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    const quizId = section.quiz?.data?.id;
+    if (quizId && !quizProgress.some((p) => p.quizId === quizId && p.isCompleted)) {
+      isBlocked = true;
+    }
+  }
+
+  return locked;
+}

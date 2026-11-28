@@ -42,7 +42,15 @@ function getPrismaClient() {
   return new PrismaClient({ adapter });
 }
 
-function logPoolError(error: Error) {
+/** Neon's pool emits the raw `ws` ErrorEvent for socket failures, which serializes as "[object ErrorEvent]". */
+function unwrapErrorEvent(event: Error | { error?: unknown; message?: string }): Error {
+  if (event instanceof Error) return event;
+  if (event.error instanceof Error) return event.error;
+  return new Error(event.message ?? "Unknown WebSocket error");
+}
+
+function logPoolError(event: Error) {
+  const error = unwrapErrorEvent(event);
   logger.error("Database pool error", { error });
   Sentry.captureException(error);
 }

@@ -11,11 +11,7 @@ type CacheKey =
   | `cms:course:root:${string | number}`
   | `cms:course:layout:${string | number}`
   | `lesson:${string}`
-  | `lesson-duration:${number}`
-  | `user-lesson-progress:${string}:${number}`
-  | `user-quiz-progress:${string}:${number}`
-  | `user-lesson-progress:${string}:all`
-  | `user-quiz-progress:${string}:all`;
+  | `lesson-duration:${number}`;
 
 export const CacheKeys = {
   coursesAll: () => `cms:course:all`,
@@ -25,13 +21,9 @@ export const CacheKeys = {
   lesson: (slug: string) => `lesson:${slug}`,
   lessonsAll: () => `lesson:all`,
   lessonDuration: (lessonId: number) => `lesson-duration:${lessonId}`,
-  lessonProgress: (userId: string, lessonId: number) => `user-lesson-progress:${userId}:${lessonId}`,
-  quizProgress: (userId: string, quizId: number) => `user-quiz-progress:${userId}:${quizId}`,
-  lessonProgressAll: (userId: string) => `user-lesson-progress:${userId}:all`,
-  quizProgressAll: (userId: string) => `user-quiz-progress:${userId}:all`,
 } satisfies Record<string, (...args: any) => CacheKey>;
 
-/** Key patterns for course/lesson caches only, excluding user-specific progress caches. */
+/** Key patterns for the course and lesson caches listed on the admin cache page. */
 export const COURSE_LESSON_CACHE_PATTERNS = ["cms:course:*", "db:course:*", "lesson:*", "lesson-duration:*"];
 
 const logger = createLogger("CacheService");

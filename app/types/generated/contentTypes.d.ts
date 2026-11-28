@@ -1,4 +1,4 @@
-import type { Attribute, Schema } from "@strapi/types";
+import type { Schema, Attribute } from "@strapi/types";
 
 export interface AdminPermission extends Schema.CollectionType {
   collectionName: "admin_permissions";
@@ -654,6 +654,33 @@ export interface PluginMuxVideoUploaderMuxAsset extends Schema.CollectionType {
   };
 }
 
+export interface ApiBlogPostBlogPost extends Schema.CollectionType {
+  collectionName: "blog_posts";
+  info: {
+    singularName: "blog-post";
+    pluralName: "blog-posts";
+    displayName: "Blog Post";
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  attributes: {
+    content: Attribute.RichText;
+    slug: Attribute.String & Attribute.Required & Attribute.Unique;
+    title: Attribute.String & Attribute.Required;
+    description: Attribute.Text &
+      Attribute.SetMinMaxLength<{
+        maxLength: 255;
+      }>;
+    featured_image: Attribute.Media;
+    createdAt: Attribute.DateTime;
+    updatedAt: Attribute.DateTime;
+    publishedAt: Attribute.DateTime;
+    createdBy: Attribute.Relation<"api::blog-post.blog-post", "oneToOne", "admin::user"> & Attribute.Private;
+    updatedBy: Attribute.Relation<"api::blog-post.blog-post", "oneToOne", "admin::user"> & Attribute.Private;
+  };
+}
+
 export interface ApiCourseCourse extends Schema.CollectionType {
   collectionName: "courses";
   info: {
@@ -710,6 +737,8 @@ export interface ApiHipHopLandingPageHipHopLandingPage extends Schema.SingleType
     module_card: Attribute.Component<"page-content.module-card", true>;
     insurance_cta: Attribute.String;
     hero_highlighted: Attribute.String;
+    insurance_cta_href: Attribute.String;
+    hero_cta_text: Attribute.String & Attribute.Required & Attribute.DefaultTo<"Start Course">;
     createdAt: Attribute.DateTime;
     updatedAt: Attribute.DateTime;
     publishedAt: Attribute.DateTime;
@@ -749,6 +778,7 @@ export interface ApiLessonLesson extends Schema.CollectionType {
         },
         number
       >;
+    allows_free_preview: Attribute.Boolean & Attribute.DefaultTo<false>;
     createdAt: Attribute.DateTime;
     updatedAt: Attribute.DateTime;
     publishedAt: Attribute.DateTime;
@@ -796,6 +826,26 @@ export interface ApiQuizQuiz extends Schema.CollectionType {
   };
 }
 
+export interface ApiSupportPageSupportPage extends Schema.SingleType {
+  collectionName: "support_pages";
+  info: {
+    singularName: "support-page";
+    pluralName: "support-pages";
+    displayName: "Support Page";
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  attributes: {
+    content: Attribute.RichText;
+    createdAt: Attribute.DateTime;
+    updatedAt: Attribute.DateTime;
+    publishedAt: Attribute.DateTime;
+    createdBy: Attribute.Relation<"api::support-page.support-page", "oneToOne", "admin::user"> & Attribute.Private;
+    updatedBy: Attribute.Relation<"api::support-page.support-page", "oneToOne", "admin::user"> & Attribute.Private;
+  };
+}
+
 export interface ApiTermsAndConditionsTermsAndConditions extends Schema.SingleType {
   collectionName: "terms_and_conditions_all";
   info: {
@@ -838,10 +888,12 @@ declare module "@strapi/types" {
       "plugin::users-permissions.role": PluginUsersPermissionsRole;
       "plugin::users-permissions.user": PluginUsersPermissionsUser;
       "plugin::mux-video-uploader.mux-asset": PluginMuxVideoUploaderMuxAsset;
+      "api::blog-post.blog-post": ApiBlogPostBlogPost;
       "api::course.course": ApiCourseCourse;
       "api::hip-hop-landing-page.hip-hop-landing-page": ApiHipHopLandingPageHipHopLandingPage;
       "api::lesson.lesson": ApiLessonLesson;
       "api::quiz.quiz": ApiQuizQuiz;
+      "api::support-page.support-page": ApiSupportPageSupportPage;
       "api::terms-and-conditions.terms-and-conditions": ApiTermsAndConditionsTermsAndConditions;
     }
   }

@@ -30,6 +30,22 @@ describe("UserCourseService", () => {
     vi.clearAllMocks();
   });
 
+  describe("hasPurchased", () => {
+    it("is true when the user has the course", async () => {
+      mockDb.userCourse.findUnique.mockResolvedValue({ id: 1 } as never);
+      expect(await UserCourseService.hasPurchased("u1", "c1")).toBe(true);
+      expect(mockDb.userCourse.findUnique).toHaveBeenCalledWith({
+        where: { userId_courseId: { userId: "u1", courseId: "c1" } },
+        select: { id: true },
+      });
+    });
+
+    it("is false when the user doesn't have the course", async () => {
+      mockDb.userCourse.findUnique.mockResolvedValue(null);
+      expect(await UserCourseService.hasPurchased("u1", "c1")).toBe(false);
+    });
+  });
+
   describe("getAllByUserId", () => {
     it("returns all user courses", async () => {
       const courses = [{ id: 1, courseId: "c1", isCompleted: false }];

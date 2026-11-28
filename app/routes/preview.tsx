@@ -28,7 +28,7 @@ import { Analytics } from "~/integrations/mixpanel.client";
 import { Sentry } from "~/integrations/sentry";
 import { getResponseStatus, isResponseLike, Responses } from "~/lib/responses.server";
 import { Toasts } from "~/lib/toast.server";
-import { getLessonsInOrder, getPreviewValues } from "~/lib/utils";
+import { getLessonsInOrder, getLockedLessonIds, getPreviewValues } from "~/lib/utils";
 import { CourseService } from "~/services/course.server";
 import { PaymentService } from "~/services/payment.server";
 import { SessionService } from "~/services/session.server";
@@ -176,8 +176,8 @@ export default function CoursePreview() {
     isCourseCompleted,
     totalProgressInSeconds,
     totalDurationInSeconds,
-    lastCompletedLessonIndex,
   } = getPreviewValues({ lessons, course, quizProgress, lessonProgress });
+  const lockedLessonIds = getLockedLessonIds({ course, lessons, quizProgress, hasAccess: userHasAccess });
 
   useEffect(() => {
     if (trackedCompletionRef.current || !isCourseCompleted || !userHasAccess) return;
@@ -248,7 +248,7 @@ export default function CoursePreview() {
           </div>
 
           <ul className="relative mt-10 space-y-7">
-            {course.attributes.sections.map((section, section_index) => {
+            {course.attributes.sections.map((section) => {
               if (!section.lessons?.data.length && !section.quiz?.data) {
                 return null;
               }
@@ -271,26 +271,7 @@ export default function CoursePreview() {
                     <Separator className="my-4" />
                     <ul className="flex flex-col gap-6">
                       {section.lessons?.data.map((l) => {
-                        const lessonIndex = lessons.findIndex((li) => li.uuid === l.attributes.uuid);
-
-                        // Lock the lesson if the previous section's quiz is not completed
-                        const previousSection =
-                          section_index > 0 ? course.attributes.sections[section_index - 1] : null;
-                        const previousSectionQuiz = previousSection?.quiz;
-                        const previousSectionQuizIsCompleted = quizProgress.find(
-                          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-                          (p) => p.isCompleted && p.quizId === previousSectionQuiz?.data?.id,
-                        );
-
-                        const previousLessonIsCompleted = lessons[lessonIndex - 1]?.isCompleted;
-
-                        const isLessonLocked =
-                          !userHasAccess || // User does not have access
-                          (lessonIndex > 0 && !previousLessonIsCompleted) || // Previous lesson is not completed
-                          // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
-                          (previousSectionQuiz?.data && !previousSectionQuizIsCompleted) || // Previous section quiz is not completed
-                          (!isCourseCompleted && lessonIndex > lastCompletedLessonIndex + 1); // Course is not completed and lesson index is greater than last completed lesson index + 1
-
+                        const isLessonLocked = lockedLessonIds.has(l.id);
                         const userLessonProgress = lessonProgress.find((lp) => lp.lessonId === l.id) ?? null;
                         return (
                           <li
@@ -308,11 +289,13 @@ export default function CoursePreview() {
                             {!isLessonLocked ? (
                               <Button asChild className="ml-12 grow-0 md:ml-0 md:w-auto" variant="secondary">
                                 <Link to={`/${l.attributes.slug}`}>
-                                  {!userLessonProgress
-                                    ? "Start"
-                                    : userLessonProgress.isCompleted
-                                      ? "Revisit"
-                                      : "Continue"}
+                                  {!userHasAccess
+                                    ? "Preview"
+                                    : !userLessonProgress
+                                      ? "Start"
+                                      : userLessonProgress.isCompleted
+                                        ? "Revisit"
+                                        : "Continue"}
                                 </Link>
                               </Button>
                             ) : null}

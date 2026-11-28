@@ -19,3 +19,9 @@ export function useCourseData() {
 
   return data!;
 }
+
+/** Whether the user has purchased the course. Without a purchase they can only preview free lessons, so no progress is tracked. */
+export function useHasCourseAccess() {
+  const data = useRouteLoaderData<typeof loader>("routes/_course");
+  return Boolean(data?.userCourseIds.includes(data.linkedCourse.id));
+}
