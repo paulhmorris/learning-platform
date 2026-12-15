@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { Sentry } from "~/integrations/sentry";
 
 vi.mock("~/integrations/sentry", () => ({
-  Sentry: { getActiveSpan: vi.fn(), getRootSpan: vi.fn() },
+  Sentry: { getActiveSpan: vi.fn(), getRootSpan: vi.fn(), getClient: vi.fn() },
 }));
 
 import { coldStartMiddleware, forwardedProtoMiddleware, unknownPathMiddleware } from "~/server/middleware";
