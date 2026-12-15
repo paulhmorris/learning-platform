@@ -1,3 +1,6 @@
+/** Must run before any Sentry API call; `entry.server` loads lazily on the first request, too late. */
+// oxlint-disable-next-line import/no-unassigned-import
+import "../../instrument.server.mjs";
 // eslint-disable-next-line import/order
 import { GeoMiddleware } from "hono-geo-middleware";
 import { requestId } from "hono/request-id";
