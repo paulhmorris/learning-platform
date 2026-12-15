@@ -58,7 +58,16 @@ export function coldStartMiddleware() {
     const requestMs = Math.round(performance.now() - start);
 
     c.header("Server-Timing", `boot;dur=${bootMs}, cold-request;dur=${requestMs}`, { append: true });
-    coldStartLogger.info("Cold start", { bootMs, requestMs, path: c.req.path, status: c.res.status });
+    const sentryClient = Sentry.getClient();
+    coldStartLogger.info("Cold start", {
+      bootMs,
+      requestMs,
+      path: c.req.path,
+      status: c.res.status,
+      nodeEnv: process.env.NODE_ENV,
+      sentryClient: Boolean(sentryClient),
+      sentryEnabled: sentryClient?.getOptions().enabled,
+    });
   });
 }
 
