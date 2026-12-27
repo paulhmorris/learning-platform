@@ -3,6 +3,7 @@ import { logger } from "@trigger.dev/sdk/v3";
 
 import { hipHopDrivingCertificationSchema } from "~/components/pre-certificate-forms/hiphopdriving";
 import { db } from "~/integrations/db.server";
+import { CP_LICENSE_NUMBER } from "~/lib/certificates";
 
 export const ASSET_BASE_URL = process.env.ASSETS_URL;
 
@@ -17,24 +18,36 @@ export function formatCertificateDate(date: Date) {
   return date.toLocaleDateString("en-US", { timeZone: CERTIFICATE_TIME_ZONE });
 }
 
+export function buildCertificateKey(courseName: string, userId: string) {
+  const now = new Date();
+  const safeCourseName = courseName
+    .replace(/\s+/g, "-")
+    .replace(/[^a-zA-Z0-9-_]/g, "")
+    .toLowerCase();
+  return `certificates/${safeCourseName}/${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}/${userId}-${Date.now()}.png`;
+}
+
 const CERT_FONT_FAMILY = "Inter";
-const FONT_URL = "https://cdn.jsdelivr.net/fontsource/fonts/inter@latest/latin-400-normal.woff2";
+/** Metric-compatible stand-in for Calibri, which TDLR specifies but isn't freely distributable. */
+const CHANGED_FROM_FONT_FAMILY = "Carlito";
+const FONT_URLS = {
+  [CERT_FONT_FAMILY]: "https://cdn.jsdelivr.net/fontsource/fonts/inter@latest/latin-400-normal.woff2",
+  [CHANGED_FROM_FONT_FAMILY]: "https://cdn.jsdelivr.net/fontsource/fonts/carlito@latest/latin-400-italic.woff2",
+};
 
 // The @napi-rs/canvas runtime has no system fonts available (e.g. Arial), so
 // text draws as blank glyphs unless we register a font file ourselves.
-let fontRegistered = false;
-async function ensureFontRegistered() {
-  if (fontRegistered || GlobalFonts.has(CERT_FONT_FAMILY)) {
+async function ensureFontRegistered(family: keyof typeof FONT_URLS) {
+  if (GlobalFonts.has(family)) {
     return;
   }
-  const res = await fetch(FONT_URL);
+  const res = await fetch(FONT_URLS[family]);
   if (!res.ok) {
     throw new Error(`Failed to fetch font: ${res.status} ${res.statusText}`);
   }
   const buffer = Buffer.from(await res.arrayBuffer());
-  GlobalFonts.register(buffer, CERT_FONT_FAMILY);
-  fontRegistered = true;
-  logger.info(`Registered font: ${CERT_FONT_FAMILY}`);
+  GlobalFonts.register(buffer, family);
+  logger.info(`Registered font: ${family}`);
 }
 
 export type CertificateCanvasArgs = {
@@ -42,6 +55,9 @@ export type CertificateCanvasArgs = {
   certificateNumber: string;
   issuedDate: string;
   completionDate: string;
+  formData: unknown;
+  /** The voided certificate this one stands in for, if any. */
+  replaces?: { number: string; formData: unknown } | null;
 };
 
 // BUSINESS LOGIC
@@ -72,12 +88,7 @@ async function generateHipHopCertificate(args: CertificateCanvasArgs): Promise<C
     E: "Student Copy",
   };
 
-  const answers = await db.preCertificationFormSubmission.findFirst({ where: { userCourseId: args.userCourseId } });
-  if (!answers) {
-    logger.error("No precertification form submission found for user course", { userCourseId: args.userCourseId });
-    return null;
-  }
-  const parsedAnswers = hipHopDrivingCertificationSchema.safeParse(answers.formData);
+  const parsedAnswers = hipHopDrivingCertificationSchema.safeParse(args.formData);
   if (!parsedAnswers.success) {
     logger.error("Precertification form submission data is invalid", {
       userCourseId: args.userCourseId,
@@ -103,7 +114,10 @@ async function generateHipHopCertificate(args: CertificateCanvasArgs): Promise<C
     return null;
   }
 
-  await ensureFontRegistered();
+  await ensureFontRegistered(CERT_FONT_FAMILY);
+  if (args.replaces) {
+    await ensureFontRegistered(CHANGED_FROM_FONT_FAMILY);
+  }
 
   const {
     firstName,
@@ -121,6 +135,21 @@ async function generateHipHopCertificate(args: CertificateCanvasArgs): Promise<C
   const cityStateZip = `${city}, ${state} ${zipCode}`;
   const copyLabel = REASON_CODE_COPY_LABEL[reasonCode];
 
+  const previous = args.replaces ? hipHopDrivingCertificationSchema.safeParse(args.replaces.formData).data : undefined;
+
+  // TDLR's certificate specifications: a replacement shows the original of anything that differs, in
+  // italic Calibri. 8pt, or 9pt for the court and address (the page is 1710px across 8.5in).
+  const drawItalic = (text: string, x: number, y: number, size: 22 | 25, maxWidth: number) => {
+    ctx.save();
+    ctx.font = `italic ${size}px ${CHANGED_FROM_FONT_FAMILY}`;
+    ctx.fillText(text, x, y, maxWidth);
+    ctx.restore();
+  };
+  const drawChangedFrom = (before: string | undefined, now: string, x: number, y: number, size: 22 | 25 = 22) => {
+    if (!previous || before === now) return;
+    drawItalic(`Changed from: ${before || "N/A"}`, x, y, size, 1690 - x);
+  };
+
   ctx.drawImage(certImage, 0, 0, 1710, 2284);
   ctx.fillStyle = "#000000";
   ctx.textAlign = "left";
@@ -137,7 +166,17 @@ async function generateHipHopCertificate(args: CertificateCanvasArgs): Promise<C
     ctx.fillText(reasonCode, 1265, 943 + offsetY);
     if (includeCourtInfo) {
       ctx.fillText(courtName ?? "N/A", 1265, 1031 + offsetY);
+      drawChangedFrom(previous?.courtName ?? "", courtName ?? "", 1265, 1056 + offsetY, 25);
     }
+
+    if (args.replaces) {
+      drawItalic(`Changed from: ${CP_LICENSE_NUMBER}-${args.replaces.number}`, 1370, 90 + offsetY, 22, 320);
+    }
+    drawChangedFrom(previous && `${previous.firstName} ${previous.lastName}`, fullName, 1265, 252 + offsetY);
+    drawChangedFrom(previous?.driversLicenseNumber, driversLicenseNumber, 1265, 382 + offsetY);
+    drawChangedFrom(previous?.dateOfBirth, dateOfBirth, 1265, 513 + offsetY);
+    // Beside the value: the next label sits directly below it.
+    drawChangedFrom(previous?.reasonCode, reasonCode, 1300, 943 + offsetY);
   };
 
   // Left-column "Student Name and Mailing Address" block, shared between both copies
@@ -145,6 +184,17 @@ async function generateHipHopCertificate(args: CertificateCanvasArgs): Promise<C
     ctx.fillText(fullName, 140, 842 + offsetY);
     ctx.fillText(street, 140, 882 + offsetY);
     ctx.fillText(cityStateZip, 140, 921 + offsetY);
+
+    if (previous) {
+      const before = [
+        `${previous.firstName} ${previous.lastName}`,
+        previous.street,
+        `${previous.city}, ${previous.state} ${previous.zipCode}`,
+      ];
+      if (before.join() !== [fullName, street, cityStateZip].join()) {
+        ["Changed from:", ...before].forEach((line, i) => drawItalic(line, 680, 842 + i * 28 + offsetY, 25, 520));
+      }
+    }
   };
 
   // Office copy (top half); only this copy has a "Court Information" field

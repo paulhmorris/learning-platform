@@ -10,6 +10,7 @@ import { db } from "~/integrations/db.server";
 import { createLogger } from "~/integrations/logger.server";
 import { Sentry } from "~/integrations/sentry";
 import { isResponseLike, Responses } from "~/lib/responses.server";
+import { certificateListQuery } from "~/services/certificate.server";
 import { CourseService } from "~/services/course.server";
 import { IdentityService } from "~/services/identity.server";
 import { SessionService } from "~/services/session.server";
@@ -31,14 +32,8 @@ export async function loader(args: LoaderFunctionArgs) {
           id: true,
           isCompleted: true,
           completedAt: true,
-          certificateClaimed: true,
           createdAt: true,
-          certificate: {
-            select: {
-              issuedAt: true,
-              s3Key: true,
-            },
-          },
+          certificates: certificateListQuery,
           course: {
             select: {
               id: true,
@@ -58,6 +53,7 @@ export async function loader(args: LoaderFunctionArgs) {
       throw Responses.serverError();
     }
 
+    // oxlint-disable-next-line oxc/no-map-spread
     const courses = userCourses.map((dbCourse) => {
       const cmsCourse = cmsCourses.find((course) => course.id === dbCourse.course.strapiId);
       return {
@@ -67,7 +63,7 @@ export async function loader(args: LoaderFunctionArgs) {
       };
     });
 
-    return { courses, userCourses, session, isIdentityVerified: user.isIdentityVerified };
+    return { courses, session, isIdentityVerified: user.isIdentityVerified };
   } catch (error) {
     if (isResponseLike(error)) {
       throw error;
@@ -79,7 +75,7 @@ export async function loader(args: LoaderFunctionArgs) {
 }
 
 export default function AccountLayout() {
-  const { courses, userCourses, session, isIdentityVerified } = useLoaderData<typeof loader>();
+  const { courses, session, isIdentityVerified } = useLoaderData<typeof loader>();
 
   return (
     <>
@@ -95,7 +91,7 @@ export default function AccountLayout() {
                 <IdentityVerification session={session} isIdentityVerified={isIdentityVerified} />
               </UserProfile.Page>
               <UserProfile.Page label="Courses" labelIcon={<IconCertificate className="size-4" />} url="/courses">
-                <AccountCourses courses={courses} userCourses={userCourses} />
+                <AccountCourses courses={courses} />
               </UserProfile.Page>
             </UserProfile>
           </main>

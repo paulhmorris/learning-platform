@@ -9,35 +9,29 @@ import { Sentry } from "~/integrations/sentry";
 import { CertificateService } from "~/services/certificate.server";
 import { UserService } from "~/services/user.server";
 
-import { ASSET_BASE_URL, certificateMap, formatCertificateDate } from "./certificate-generation";
+import { ASSET_BASE_URL, buildCertificateKey, certificateMap, formatCertificateDate } from "./certificate-generation";
 
 type JobPayload = {
-  userCourseId: number;
+  certificateId: number;
   courseName: string;
   sendEmail: boolean;
 };
 
 /**
- * Re-renders an already-issued certificate from the current pre-certification answers, keeping the
+ * Re-renders an already-issued certificate from its stored answers, keeping the
  * original certificate number and issue date. Support uses this after correcting a student's
  * answers; the corrected file overwrites the original so links already sent out resolve to it.
  */
 export const regenerateCertificateJob = task({
   id: "regenerate-certificate",
   run: async (payload: JobPayload) => {
-    const userCourse = await CertificateService.getForRegeneration(payload.userCourseId);
-
-    if (!userCourse) {
-      logger.error("User course not found", { userCourseId: payload.userCourseId });
-      throw new Error("User course not found");
-    }
-
-    const { certificate } = userCourse;
+    const certificate = await CertificateService.getForRendering(payload.certificateId);
     if (!certificate) {
-      logger.error("User course has no certificate to regenerate", { userCourseId: payload.userCourseId });
-      throw new Error("User course has no certificate to regenerate");
+      logger.error("Certificate not found", { certificateId: payload.certificateId });
+      throw new Error("Certificate not found");
     }
 
+    const { userCourse } = certificate;
     const courseConfig = certificateMap.find((c) => c.courseIds.includes(userCourse.courseId));
     if (!courseConfig?.canvasFunction) {
       logger.error("No certificate generation function found for course", { courseId: userCourse.courseId });
@@ -52,6 +46,8 @@ export const regenerateCertificateJob = task({
       certificateNumber: certificate.number,
       completionDate: formatCertificateDate(userCourse.completedAt ?? certificate.issuedAt),
       issuedDate: formatCertificateDate(certificate.issuedAt),
+      formData: certificate.formData,
+      replaces: certificate.replaces,
     });
 
     if (!canvas) {
@@ -95,7 +91,7 @@ export const regenerateCertificateJob = task({
 
     if (!payload.sendEmail) {
       logger.info("Skipping student notification for regenerated certificate", { userCourseId: userCourse.id });
-      return;
+      return { emailed: false };
     }
 
     const user = await UserService.getById(userCourse.userId);
@@ -104,7 +100,7 @@ export const regenerateCertificateJob = task({
         extra: { userCourseId: userCourse.id, userId: userCourse.userId },
       });
       logger.error("Cannot email regenerated certificate, user has no email", { userId: userCourse.userId });
-      return;
+      return { emailed: false };
     }
 
     // The regenerated file is already live; a failed notification does not invalidate it.
@@ -120,20 +116,13 @@ export const regenerateCertificateJob = task({
         }),
       });
       logger.info(`Regenerated certificate email sent with message ID ${messageId}`);
+      return { emailed: true };
     } catch (error) {
       Sentry.captureException(error, { extra: { userCourseId: userCourse.id } });
       logger.error(error instanceof Error ? error.message : "Failed to send regenerated certificate email", {
         userCourseId: userCourse.id,
       });
+      return { emailed: false };
     }
   },
 });
-
-function buildCertificateKey(courseName: string, userId: string) {
-  const now = new Date();
-  const safeCourseName = courseName
-    .replace(/\s+/g, "-")
-    .replace(/[^a-zA-Z0-9-_]/g, "")
-    .toLowerCase();
-  return `certificates/${safeCourseName}/${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}/${userId}-${Date.now()}.png`;
-}

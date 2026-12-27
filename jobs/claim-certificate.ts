@@ -1,22 +1,22 @@
 import { logger, task } from "@trigger.dev/sdk/v3";
 
 import { SERVER_CONFIG } from "~/config.server";
-import AllocationsLowInternalEmail from "~/emails/allocations-low-internal";
 import CertificateGenerationFailureInternalEmail from "~/emails/certificate-generation-failure-internal";
 import CertificateIssueEmail from "~/emails/certificate-issue";
 import CertificateReadyEmail from "~/emails/certificate-ready";
 import { Bucket } from "~/integrations/bucket.server";
 import { EmailService } from "~/integrations/email.server";
 import { Sentry } from "~/integrations/sentry";
+import { getCurrentCertificate } from "~/lib/certificates";
 import { CertificateService } from "~/services/certificate.server";
 import { CourseService } from "~/services/course.server";
 import { UserCourseService } from "~/services/user-course.server";
 import { UserService } from "~/services/user.server";
 
-import { ASSET_BASE_URL, certificateMap, formatCertificateDate } from "./certificate-generation";
+import { alertIfAllocationsLow } from "./allocations-low-alert";
+import { ASSET_BASE_URL, buildCertificateKey, certificateMap, formatCertificateDate } from "./certificate-generation";
 
 const INTERNAL_EMAIL = `events@${SERVER_CONFIG.emailFromDomain}`;
-const ALLOCATION_LOW_THRESHOLD = 10;
 
 type JobPayload = {
   userId: string;
@@ -64,7 +64,8 @@ export const claimCertificateJob = task({
     }
 
     // Check if certificate has already been claimed
-    if (thisUserCourse.certificate) {
+    const currentCertificate = getCurrentCertificate(thisUserCourse.certificates);
+    if (currentCertificate) {
       logger.info("Certificate already claimed. Sending another email.", user);
       const { messageId } = await EmailService.send({
         from: `Plumb Media & Education <no-reply@${SERVER_CONFIG.emailFromDomain}>`,
@@ -73,7 +74,7 @@ export const claimCertificateJob = task({
         react: CertificateReadyEmail({
           firstName: user.firstName,
           courseName: payload.courseName,
-          downloadUrl: `${ASSET_BASE_URL}/${thisUserCourse.certificate.s3Key}`,
+          downloadUrl: `${ASSET_BASE_URL}/${currentCertificate.s3Key}`,
         }),
       });
       logger.info(`Certificate resend email sent with message ID ${messageId}`);
@@ -115,32 +116,9 @@ export const claimCertificateJob = task({
     logger.info(`Found available allocation with id ${allocation.id} and number ${allocation.number}`);
 
     // Check remaining allocations and alert if running low
-    const remaining = await CertificateService.getRemainingAllocationsCount(payload.courseId);
-    if (remaining <= ALLOCATION_LOW_THRESHOLD) {
-      await EmailService.send({
-        to: INTERNAL_EMAIL,
-        from: `Plumb Media & Education <no-reply@${SERVER_CONFIG.emailFromDomain}>`,
-        subject:
-          remaining === 0
-            ? `🚨 Certificate allocations exhausted for ${payload.courseName}`
-            : `⚠️ Certificate allocations low for ${payload.courseName} (${remaining} remaining)`,
-        react: AllocationsLowInternalEmail({
-          courseName: payload.courseName,
-          courseId: payload.courseId,
-          remaining,
-        }),
-      }).catch((err) => logger.warn("Failed to send allocations low email", { error: err }));
-    }
+    await alertIfAllocationsLow({ courseId: payload.courseId, courseName: payload.courseName });
 
-    const dateForKey = new Date();
-    const year = dateForKey.getFullYear();
-    const month = dateForKey.getMonth() + 1;
-    const day = dateForKey.getDate();
-    const safeCourseName = payload.courseName
-      .replace(/\s+/g, "-")
-      .replace(/[^a-zA-Z0-9-_]/g, "")
-      .toLowerCase();
-    const key = `certificates/${safeCourseName}/${year}/${month}/${day}/${user.id}-${Date.now()}.png`;
+    const key = buildCertificateKey(payload.courseName, user.id);
 
     let courseWithCertificate;
     try {
@@ -188,6 +166,7 @@ export const claimCertificateJob = task({
       certificateNumber,
       completionDate: formatCertificateDate(courseWithCertificate.completedAt ?? issuedAt),
       issuedDate: formatCertificateDate(issuedAt),
+      formData: courseWithCertificate.certificate?.formData,
     });
 
     if (!canvas) {

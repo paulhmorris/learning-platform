@@ -69,7 +69,7 @@ describe("UserCourseService", () => {
       const course = {
         isCompleted: true,
         completedAt: new Date(),
-        certificate: { id: 1, issuedAt: new Date(), s3Key: "cert.pdf" },
+        certificates: [{ id: 1, issuedAt: new Date(), s3Key: "cert.pdf" }],
       };
       mockDb.userCourse.findUnique.mockResolvedValue(course as never);
 

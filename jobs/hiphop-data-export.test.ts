@@ -130,13 +130,14 @@ function makeCertificate(overrides?: Partial<UnexportedCertificate>): Unexported
     number: "CERT-001",
     issuedAt: new Date("2026-03-03T12:00:00Z"),
     userCourseId: 1,
+    voidReasonCode: null,
+    voidReasonDescription: null,
+    replaces: null,
     userCourse: {
       id: 1,
       completedAt: new Date("2026-03-02T12:00:00Z"),
-      preCertificationFormSubmission: {
-        formData: validFormData,
-      },
     },
+    formData: validFormData,
     ...overrides,
   };
 }
@@ -192,8 +193,8 @@ describe("hiphopDataExport", () => {
         userCourse: {
           id: 1,
           completedAt: new Date(),
-          preCertificationFormSubmission: null,
         },
+        formData: null,
       });
       mockCertificateService.getUnexported.mockResolvedValue([certWithNoForm]);
       mockEmailService.send.mockResolvedValue({ messageId: "msg-1" });
@@ -404,10 +405,8 @@ describe("hiphopDataExport", () => {
         userCourse: {
           id: 2,
           completedAt: new Date(),
-          preCertificationFormSubmission: {
-            formData: { invalid: "data" },
-          },
         },
+        formData: { invalid: "data" },
       });
       mockCertificateService.getUnexported.mockResolvedValue([validCert, invalidCert]);
       mockEmailService.send.mockResolvedValue({ messageId: "msg-1" });
@@ -464,6 +463,33 @@ describe("buildExportRows", () => {
     );
   });
 
+  it("reports a replacement against the certificate it voids", () => {
+    const { rows } = buildExportRows([
+      makeCertificate({
+        number: "CERT-002",
+        replaces: { number: "CERT-001" },
+        voidReasonCode: "12",
+        voidReasonDescription: "Wrong county",
+      }),
+    ]);
+
+    expect(rows[0]).toMatchObject({
+      certNumber: "CERT-002",
+      voiceCode: "R",
+      replacedCertNumber: "CERT-001",
+      voidCodeReason: "12",
+      voidCode12Description: "Wrong county",
+    });
+  });
+
+  it("removes the punctuation TDLR forbids", () => {
+    const { rows } = buildExportRows([
+      makeCertificate({ formData: { ...validFormData, street: "1 Main St., Apt 4", courtName: 'Lubbock,TX "JP"' } }),
+    ]);
+
+    expect(rows[0]).toMatchObject({ studentAddress: "1 Main St Apt 4", courtName: "Lubbock TX JP" });
+  });
+
   it("formats completionDate and issueDate correctly", () => {
     const cert = makeCertificate({
       issuedAt: new Date("2026-03-03T12:00:00Z"),
@@ -482,8 +508,8 @@ describe("buildExportRows", () => {
     const cert = makeCertificate({
       userCourse: {
         ...makeCertificate().userCourse,
-        preCertificationFormSubmission: null,
       },
+      formData: null,
     });
     const { rows, invalidRows } = buildExportRows([cert]);
 
@@ -493,7 +519,7 @@ describe("buildExportRows", () => {
       expect.objectContaining({
         certId: cert.id,
         certNumber: cert.number,
-        reason: "Missing pre-certification form submission",
+        reason: "Missing certificate answers",
         rawFormData: "",
       }),
     );
@@ -503,10 +529,8 @@ describe("buildExportRows", () => {
     const cert = makeCertificate({
       userCourse: {
         ...makeCertificate().userCourse,
-        preCertificationFormSubmission: {
-          formData: { invalid: "data" },
-        },
       },
+      formData: { invalid: "data" },
     });
     const { rows, invalidRows } = buildExportRows([cert]);
 
@@ -529,8 +553,8 @@ describe("buildExportRows", () => {
       number: "CERT-002",
       userCourse: {
         ...makeCertificate().userCourse,
-        preCertificationFormSubmission: null,
       },
+      formData: null,
     });
     const { rows, invalidRows } = buildExportRows([validCert, invalidCert]);
 
@@ -546,10 +570,8 @@ describe("buildExportRows", () => {
     const cert = makeCertificate({
       userCourse: {
         ...makeCertificate().userCourse,
-        preCertificationFormSubmission: {
-          formData: formDataWithoutCourt,
-        },
       },
+      formData: formDataWithoutCourt,
     });
     const { rows } = buildExportRows([cert]);
 

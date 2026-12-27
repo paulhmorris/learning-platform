@@ -60,7 +60,7 @@ const DEFAULT_FORM_DATA = {
  */
 export async function seedIssuedCertificate(
   userId: string,
-  options: { number: string; formData?: object } = { number: "" },
+  options: { number: string; formData?: object; isExported?: boolean } = { number: "" },
 ) {
   const course = await ensureCourseHostForE2E();
   const formData = options.formData ?? DEFAULT_FORM_DATA;
@@ -77,10 +77,15 @@ export async function seedIssuedCertificate(
     update: { isUsed: true },
   });
 
-  await db.certificate.upsert({
-    where: { userCourseId: userCourse.id },
-    create: { userCourseId: userCourse.id, number: options.number, s3Key: `e2e/${options.number}.png` },
-    update: { number: options.number, s3Key: `e2e/${options.number}.png`, isExported: null },
+  await db.certificate.deleteMany({ where: { userCourseId: userCourse.id } });
+  await db.certificate.create({
+    data: {
+      userCourseId: userCourse.id,
+      number: options.number,
+      s3Key: `e2e/${options.number}.png`,
+      isExported: options.isExported ? new Date() : null,
+      formData,
+    },
   });
 
   await db.preCertificationFormSubmission.upsert({
@@ -90,6 +95,30 @@ export async function seedIssuedCertificate(
   });
 
   return { courseId: course.id, userCourseId: userCourse.id };
+}
+
+/** An exported certificate voided by a court correction, and its not-yet-exported replacement. */
+export async function seedReissuedCertificate(userId: string, numbers: { original: string; replacement: string }) {
+  const { courseId, userCourseId } = await seedIssuedCertificate(userId, {
+    number: numbers.original,
+    isExported: true,
+  });
+  await createAllocations(courseId, [numbers.replacement]);
+  await markAllocationUsed(courseId, numbers.replacement);
+
+  const original = await db.certificate.findFirstOrThrow({ where: { userCourseId } });
+  await db.certificate.create({
+    data: {
+      userCourseId,
+      number: numbers.replacement,
+      s3Key: `e2e/${numbers.replacement}.png`,
+      replacesId: original.id,
+      voidReasonCode: "01",
+      formData: { ...DEFAULT_FORM_DATA, courtName: "Austin Municipal Court" },
+    },
+  });
+
+  return { courseId, userCourseId };
 }
 
 /** Records a submitted pre-certification form without issuing a certificate. */
@@ -116,4 +145,6 @@ export async function cleanupCertificateDataForUser(userId: string) {
 
   await db.certificate.deleteMany({ where: { userCourseId: { in: userCourseIds } } });
   await db.preCertificationFormSubmission.deleteMany({ where: { userCourseId: { in: userCourseIds } } });
+  // Specs in a worker share a user, so a course left complete leaks into the next one.
+  await db.userCourse.updateMany({ where: { userId }, data: { isCompleted: false, completedAt: null } });
 }
