@@ -1,19 +1,17 @@
-import { IconCertificate } from "@tabler/icons-react";
 import dayjs from "dayjs";
 
+import { CertificateList } from "~/components/common/certificate-list";
 import { AdminButton } from "~/components/ui/admin-button";
 import { Badge } from "~/components/ui/badge";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
-import { getAssetUrl } from "~/lib/utils";
 import type { loader } from "~/routes/account.$";
 
 type Props = {
   courses: Awaited<ReturnType<typeof loader>>["courses"];
-  userCourses: Awaited<ReturnType<typeof loader>>["userCourses"];
 };
 
 export function AccountCourses(props: Props) {
-  const { courses, userCourses } = props;
+  const { courses } = props;
 
   return (
     <>
@@ -25,8 +23,6 @@ export function AccountCourses(props: Props) {
       </p>
       <ul className="mt-4">
         {courses.map((course) => {
-          const userCourse = userCourses.find((uc) => uc.course.strapiId === course.id);
-
           return (
             <li key={course.createdAt.getTime()}>
               <Card>
@@ -37,11 +33,12 @@ export function AccountCourses(props: Props) {
                       {course.isCompleted ? "Complete" : "Incomplete"}
                     </Badge>
                     <Badge variant="outline">Purchased {dayjs(course.createdAt).format("M/D/YY")}</Badge>
-                    {userCourse?.completedAt ? (
-                      <Badge variant="success">Completed {dayjs(userCourse.completedAt).format("M/D/YY")}</Badge>
+                    {course.completedAt ? (
+                      <Badge variant="success">Completed {dayjs(course.completedAt).format("M/D/YY")}</Badge>
                     ) : null}
                   </div>
                   <CardDescription className="line-clamp-3">{course.description}</CardDescription>
+                  <CertificateList certificates={course.certificates} />
                 </CardHeader>
                 <CardFooter>
                   <AdminButton asChild>
@@ -53,19 +50,6 @@ export function AccountCourses(props: Props) {
                       Go to Course
                     </a>
                   </AdminButton>
-                  {userCourse?.certificateClaimed && userCourse.certificate ? (
-                    <AdminButton variant="outline" asChild>
-                      <a
-                        className="flex items-center gap-1.5"
-                        target="_blank"
-                        rel="noreferrer"
-                        href={getAssetUrl(userCourse.certificate.s3Key)}
-                      >
-                        <IconCertificate className="size-4 shrink-0" />
-                        <span>View Certificate</span>
-                      </a>
-                    </AdminButton>
-                  ) : null}
                 </CardFooter>
               </Card>
             </li>

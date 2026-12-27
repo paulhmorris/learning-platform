@@ -12,12 +12,12 @@ vi.mock("~/integrations/db.server", () => ({
       groupBy: vi.fn(),
     },
     certificate: {
-      delete: vi.fn(),
+      deleteMany: vi.fn(),
       update: vi.fn(),
       findMany: vi.fn(),
     },
     preCertificationFormSubmission: {
-      upsert: vi.fn(),
+      findUnique: vi.fn(),
     },
     userCourse: {
       update: vi.fn(),
@@ -102,19 +102,20 @@ describe("CertificateService", () => {
 
   describe("createAndUpdateCourse", () => {
     it("updates user course and creates certificate", async () => {
-      const result = { id: 1, certificate: { number: "CERT-001" } };
-      mockDb.userCourse.update.mockResolvedValue(result as never);
+      const formData = { courtName: "Travis County" };
+      mockDb.preCertificationFormSubmission.findUnique.mockResolvedValue({ formData } as never);
+      mockDb.userCourse.update.mockResolvedValue({ id: 1, certificates: [{ number: "CERT-001" }] } as never);
 
       const data = { number: "CERT-001", userCourseId: 1, s3Key: "certs/cert.pdf" };
       const updated = await CertificateService.createAndUpdateCourse(data);
-      expect(updated).toEqual(result);
+      expect(updated).toEqual({ id: 1, certificate: { number: "CERT-001" } });
       expect(mockDb.userCourse.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 1 },
           data: expect.objectContaining({
             isCompleted: true,
-            certificate: expect.objectContaining({
-              create: expect.objectContaining({ s3Key: "certs/cert.pdf", number: "CERT-001" }),
+            certificates: expect.objectContaining({
+              create: expect.objectContaining({ s3Key: "certs/cert.pdf", number: "CERT-001", formData }),
             }),
           }),
         }),
@@ -140,7 +141,7 @@ describe("CertificateService", () => {
 
       expect(mockDb.$transaction).toHaveBeenCalledWith(expect.arrayContaining([]));
       expect(vi.mocked(mockDb.$transaction).mock.calls[0][0]).toHaveLength(2);
-      expect(mockDb.certificate.delete).toHaveBeenCalledWith({ where: { userCourseId: 1 } });
+      expect(mockDb.certificate.deleteMany).toHaveBeenCalledWith({ where: { userCourseId: 1, replacesId: null } });
       expect(mockDb.certificateNumberAllocation.update).toHaveBeenCalledWith({
         where: { id: 2 },
         data: { isUsed: false },
@@ -179,65 +180,49 @@ describe("CertificateService", () => {
     });
   });
 
-  describe("getForRegenerationByUserAndCourse", () => {
+  describe("getCurrentByUserAndCourse", () => {
     it("looks the user course up by the composite key", async () => {
       mockDb.userCourse.findUnique.mockResolvedValue(null as never);
 
-      await CertificateService.getForRegenerationByUserAndCourse("user_1", "course_1");
+      await CertificateService.getCurrentByUserAndCourse("user_1", "course_1");
 
       expect(mockDb.userCourse.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({ where: { userId_courseId: { userId: "user_1", courseId: "course_1" } } }),
       );
     });
 
-    it("selects the certificate and form submission needed to re-render", async () => {
+    it("selects only the certificate that has not been voided", async () => {
       mockDb.userCourse.findUnique.mockResolvedValue(null as never);
 
-      await CertificateService.getForRegenerationByUserAndCourse("user_1", "course_1");
+      await CertificateService.getCurrentByUserAndCourse("user_1", "course_1");
 
       const select = mockDb.userCourse.findUnique.mock.calls[0]![0].select!;
-      expect(select.certificate).toBeTruthy();
-      expect(select.preCertificationFormSubmission).toBeTruthy();
+      expect(select.certificates).toMatchObject({ where: { replacedBy: null } });
     });
   });
 
-  describe("getForRegeneration", () => {
-    it("looks the user course up by its id", async () => {
-      mockDb.userCourse.findUnique.mockResolvedValue(null as never);
+  describe("getUnexported", () => {
+    it("holds a replacement back until the certificate it replaces has been exported", async () => {
+      mockDb.certificate.findMany.mockResolvedValue([] as never);
 
-      await CertificateService.getForRegeneration(7);
+      await CertificateService.getUnexported();
 
-      expect(mockDb.userCourse.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 7 } }));
-      const select = mockDb.userCourse.findUnique.mock.calls[0]![0].select!;
-      expect(select.certificate).toBeTruthy();
-      expect(select.preCertificationFormSubmission).toBeTruthy();
-    });
-  });
-
-  describe("amendFormSubmission", () => {
-    it("updates the answers and clears isExported in one transaction", async () => {
-      mockDb.$transaction.mockResolvedValue([] as never);
-
-      await CertificateService.amendFormSubmission({ userCourseId: 5, formData: { city: "City of Lubbock" } });
-
-      expect(mockDb.preCertificationFormSubmission.upsert).toHaveBeenCalledWith({
-        where: { userCourseId: 5 },
-        update: { formData: { city: "City of Lubbock" } },
-        create: { userCourseId: 5, formData: { city: "City of Lubbock" } },
-      });
-      expect(mockDb.certificate.update).toHaveBeenCalledWith({
-        where: { userCourseId: 5 },
-        data: { isExported: null },
-      });
-      expect(mockDb.$transaction).toHaveBeenCalledOnce();
-    });
-
-    it("throws when the transaction fails so the caller does not queue a regeneration", async () => {
-      mockDb.$transaction.mockRejectedValue(new Error("Transaction error") as never);
-
-      await expect(CertificateService.amendFormSubmission({ userCourseId: 5, formData: {} })).rejects.toThrow(
-        "Transaction error",
+      expect(mockDb.certificate.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { isExported: null, OR: [{ replacesId: null }, { replaces: { isExported: { not: null } } }] },
+        }),
       );
+    });
+  });
+
+  describe("amendFormData", () => {
+    it("only touches a current certificate that has not been exported", async () => {
+      await CertificateService.amendFormData({ certificateId: 5, formData: { city: "Lubbock" } });
+
+      expect(mockDb.certificate.update).toHaveBeenCalledWith({
+        where: { id: 5, isExported: null, replacedBy: null },
+        data: { formData: { city: "Lubbock" } },
+      });
     });
   });
 

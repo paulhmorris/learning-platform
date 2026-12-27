@@ -43,7 +43,6 @@ vi.mock("~/integrations/db.server", () => ({
   db: {
     preCertificationFormSubmission: {
       count: vi.fn(),
-      findFirst: vi.fn(),
     },
   },
 }));
@@ -167,7 +166,13 @@ type MockUser = {
     isCompleted: boolean;
     completedAt: Date | null;
     createdAt: Date;
-    certificate: { id: number; s3Key: string | null; issuedAt: Date } | null;
+    certificates: Array<{
+      id: number;
+      number: string;
+      s3Key: string | null;
+      issuedAt: Date;
+      replacedBy: { id: number } | null;
+    }>;
     course: { strapiId: number };
   }>;
 };
@@ -193,7 +198,7 @@ function makeUserCourse(overrides?: Record<string, unknown>) {
     isCompleted: true,
     completedAt: new Date("2025-06-15"),
     createdAt: new Date(),
-    certificate: null,
+    certificates: [],
     course: { strapiId: 1 },
     ...overrides,
   };
@@ -287,7 +292,17 @@ describe("claimCertificateJob", () => {
   describe("certificate already claimed", () => {
     it("sends another email with existing certificate and returns early", async () => {
       const userCourse = makeUserCourse({
-        certificate: { id: 1, issuedAt: new Date(), s3Key: "certs/old.png" },
+        certificates: [
+          { id: 2, number: "2", issuedAt: new Date(), s3Key: "certs/old.png", replacedBy: null },
+          {
+            id: 1,
+            number: "1",
+            issuedAt: new Date(),
+            s3Key: "certs/void.png",
+
+            replacedBy: { id: 2 },
+          },
+        ],
       });
       mockUserService.getById.mockResolvedValue(makeUser());
       mockUserCourseService.getAllByUserId.mockResolvedValue([userCourse]);
@@ -428,7 +443,7 @@ describe("claimCertificateJob", () => {
       mockCertificateService.createAndUpdateCourse.mockResolvedValue({
         id: 1,
         completedAt: new Date("2026-08-17T12:00:00Z"),
-        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z") },
+        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z"), formData: validFormData },
       });
       mockEmailService.send.mockResolvedValue({ messageId: "msg-1" });
     }
@@ -447,7 +462,7 @@ describe("claimCertificateJob", () => {
       mockCertificateService.createAndUpdateCourse.mockResolvedValue({
         id: 1,
         completedAt: new Date("2026-08-17T12:00:00Z"),
-        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z") },
+        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z"), formData: validFormData },
       });
 
       await runJob(payload);
@@ -458,7 +473,11 @@ describe("claimCertificateJob", () => {
 
     it("returns early and reports to Sentry when form submission is missing", async () => {
       setupHappyPath();
-      mockDb.preCertificationFormSubmission.findFirst.mockResolvedValue(null);
+      mockCertificateService.createAndUpdateCourse.mockResolvedValue({
+        id: 1,
+        completedAt: new Date("2026-08-17T12:00:00Z"),
+        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z"), formData: null },
+      });
 
       await runJob(defaultPayload);
 
@@ -472,12 +491,10 @@ describe("claimCertificateJob", () => {
 
     it("returns early when form data fails validation", async () => {
       setupHappyPath();
-      mockDb.preCertificationFormSubmission.findFirst.mockResolvedValue({
+      mockCertificateService.createAndUpdateCourse.mockResolvedValue({
         id: 1,
-        userCourseId: 1,
-        formData: { invalid: "data" },
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        completedAt: new Date("2026-08-17T12:00:00Z"),
+        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z"), formData: { invalid: "data" } },
       });
 
       await runJob(defaultPayload);
@@ -487,13 +504,6 @@ describe("claimCertificateJob", () => {
 
     it("returns early when certificate base image fails to load", async () => {
       setupHappyPath();
-      mockDb.preCertificationFormSubmission.findFirst.mockResolvedValue({
-        id: 1,
-        userCourseId: 1,
-        formData: validFormData,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
       mockLoadImage.mockRejectedValue(new Error("Network error"));
 
       await runJob(defaultPayload);
@@ -509,13 +519,6 @@ describe("claimCertificateJob", () => {
       mockUserService.getById.mockResolvedValue(makeUser());
       mockUserCourseService.getAllByUserId.mockResolvedValue([makeUserCourse()]);
       mockDb.preCertificationFormSubmission.count.mockResolvedValue(1);
-      mockDb.preCertificationFormSubmission.findFirst.mockResolvedValue({
-        id: 1,
-        userCourseId: 1,
-        formData: validFormData,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
       mockCertificateService.getNextAllocationForCourse.mockResolvedValue({
         id: 1,
         number: "CERT-001",
@@ -525,7 +528,7 @@ describe("claimCertificateJob", () => {
       mockCertificateService.createAndUpdateCourse.mockResolvedValue({
         id: 1,
         completedAt: new Date("2026-08-17T12:00:00Z"),
-        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z") },
+        certificate: { number: "CERT-001", issuedAt: new Date("2026-08-17T12:00:00Z"), formData: validFormData },
       });
       mockBucket.uploadFile.mockResolvedValue({ $metadata: { httpStatusCode: 200 } });
       mockEmailService.send.mockResolvedValue({ messageId: "msg-1" });

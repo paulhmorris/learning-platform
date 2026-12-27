@@ -17,6 +17,7 @@ import { db } from "~/integrations/db.server";
 import { createLogger } from "~/integrations/logger.server";
 import { Analytics } from "~/integrations/mixpanel.client";
 import { Sentry } from "~/integrations/sentry";
+import { getCurrentCertificate } from "~/lib/certificates";
 import { isResponseLike, Responses } from "~/lib/responses.server";
 import { Toasts } from "~/lib/toast.server";
 import { getAssetUrl, getLessonsInOrder } from "~/lib/utils";
@@ -272,6 +273,7 @@ export default function CourseCertificate() {
   const { course: cmsCourse } = useCourseData();
   const { userCourse, course, userProfile, hasSubmittedForm } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
+  const currentCertificate = getCurrentCertificate(userCourse.certificates);
   const data = useCourseData();
   const trackedBlockedRef = useRef(false);
   const trackedClaimedRef = useRef(false);
@@ -310,14 +312,14 @@ export default function CourseCertificate() {
 
   useEffect(() => {
     if (trackedClaimedRef.current) return;
-    if (userCourse.certificate || actionData?.success) {
+    if (currentCertificate || actionData?.success) {
       trackedClaimedRef.current = true;
       void Analytics.trackEvent("Certificate Claim Success", {
         course_id: course.id,
         course_title: cmsCourse.attributes.title,
       });
     }
-  }, [actionData?.success, course.id, cmsCourse.attributes.title, userCourse.certificate]);
+  }, [actionData?.success, course.id, cmsCourse.attributes.title, currentCertificate]);
 
   if (isLoading) {
     return null;
@@ -356,7 +358,7 @@ export default function CourseCertificate() {
     );
   }
 
-  if (userCourse.certificate) {
+  if (currentCertificate) {
     return (
       <Wrapper courseTitle={cmsCourse.attributes.title}>
         <SuccessText>
@@ -365,7 +367,7 @@ export default function CourseCertificate() {
             className="mt-2 block text-lg font-bold underline decoration-2"
             target="_blank"
             rel="noreferrer"
-            href={getAssetUrl(userCourse.certificate.s3Key)}
+            href={getAssetUrl(currentCertificate.s3Key)}
           >
             Access it here.
           </a>

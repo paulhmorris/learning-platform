@@ -69,6 +69,25 @@ adminTest.describe("Certificate amendment page", () => {
     }
   });
 
+  adminTest("only offers void and reissue once reported to the state", async ({ page, userId }) => {
+    const number = `${uniqueNumberPrefix()}703`;
+    const { courseId } = await seedIssuedCertificate(userId, { number, isExported: true });
+
+    try {
+      await gotoHydrated(page, `/admin/users/${userId}/certificate/${courseId}`);
+
+      await expect(page.getByRole("heading", { name: "Void & Reissue Certificate" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Save and Regenerate" })).toBeHidden();
+      await expect(page.getByLabel("Court Name")).toHaveValue("Travis County");
+
+      await page.getByRole("button", { name: "Void and Reissue" }).click();
+      await expect(page.getByText("Please select a reason.")).toBeVisible();
+    } finally {
+      await cleanupCertificateDataForUser(userId);
+      await deleteAllocationsByPrefix(courseId, number.slice(0, 6));
+    }
+  });
+
   adminTest("404s for a student with no issued certificate", async ({ page, userId }) => {
     const course = await ensureCourseHostForE2E();
 

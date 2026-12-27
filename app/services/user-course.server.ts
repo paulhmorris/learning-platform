@@ -1,6 +1,7 @@
 import { db } from "~/integrations/db.server";
 import { createLogger } from "~/integrations/logger.server";
 import { Sentry } from "~/integrations/sentry";
+import { adminCertificateListQuery, certificateListQuery } from "~/services/certificate.server";
 
 const logger = createLogger("UserCourseService");
 
@@ -15,13 +16,7 @@ export const UserCourseService = {
           isCompleted: true,
           completedAt: true,
           createdAt: true,
-          certificate: {
-            select: {
-              id: true,
-              issuedAt: true,
-              s3Key: true,
-            },
-          },
+          certificates: certificateListQuery,
           course: {
             select: {
               strapiId: true,
@@ -35,6 +30,21 @@ export const UserCourseService = {
       logger.error("Failed to fetch user courses", { userId });
       throw error;
     }
+  },
+
+  getAllForAdmin: async (userId: string) => {
+    return db.userCourse.findMany({
+      select: {
+        id: true,
+        courseId: true,
+        isCompleted: true,
+        completedAt: true,
+        createdAt: true,
+        certificates: adminCertificateListQuery,
+        course: { select: { strapiId: true } },
+      },
+      where: { userId },
+    });
   },
 
   hasPurchased: async (userId: string, courseId: string) => {
@@ -52,13 +62,7 @@ export const UserCourseService = {
         where: { userId_courseId: { userId, courseId } },
         select: {
           id: true,
-          certificate: {
-            select: {
-              id: true,
-              issuedAt: true,
-              s3Key: true,
-            },
-          },
+          certificates: certificateListQuery,
           isCompleted: true,
           completedAt: true,
         },

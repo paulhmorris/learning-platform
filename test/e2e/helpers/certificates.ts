@@ -60,7 +60,7 @@ const DEFAULT_FORM_DATA = {
  */
 export async function seedIssuedCertificate(
   userId: string,
-  options: { number: string; formData?: object } = { number: "" },
+  options: { number: string; formData?: object; isExported?: boolean } = { number: "" },
 ) {
   const course = await ensureCourseHostForE2E();
   const formData = options.formData ?? DEFAULT_FORM_DATA;
@@ -77,10 +77,15 @@ export async function seedIssuedCertificate(
     update: { isUsed: true },
   });
 
-  await db.certificate.upsert({
-    where: { userCourseId: userCourse.id },
-    create: { userCourseId: userCourse.id, number: options.number, s3Key: `e2e/${options.number}.png` },
-    update: { number: options.number, s3Key: `e2e/${options.number}.png`, isExported: null },
+  await db.certificate.deleteMany({ where: { userCourseId: userCourse.id } });
+  await db.certificate.create({
+    data: {
+      userCourseId: userCourse.id,
+      number: options.number,
+      s3Key: `e2e/${options.number}.png`,
+      isExported: options.isExported ? new Date() : null,
+      formData,
+    },
   });
 
   await db.preCertificationFormSubmission.upsert({

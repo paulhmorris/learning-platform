@@ -1,14 +1,15 @@
+import dayjs from "dayjs";
 import { Link, LoaderFunctionArgs, useLoaderData } from "react-router";
 
+import { UserCertificatesTable } from "~/components/admin/user-certificates-table";
 import { ErrorComponent } from "~/components/error-component";
-import { IconCertificate } from "~/components/icons";
 import { AdminButton } from "~/components/ui/admin-button";
-import { Card, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import { Badge } from "~/components/ui/badge";
+import { Card, CardTitle } from "~/components/ui/card";
 import { useAdminUserData } from "~/hooks/useAdminUserData";
 import { createLogger } from "~/integrations/logger.server";
 import { Sentry } from "~/integrations/sentry";
 import { isResponseLike, Responses } from "~/lib/responses.server";
-import { getAssetUrl } from "~/lib/utils";
 import { CourseService } from "~/services/course.server";
 import { SessionService } from "~/services/session.server";
 import { UserCourseService } from "~/services/user-course.server";
@@ -25,7 +26,7 @@ export async function loader(args: LoaderFunctionArgs) {
   }
 
   try {
-    const [userCourses, cmsCourses] = await Promise.all([UserCourseService.getAllByUserId(id), CourseService.getAll()]);
+    const [userCourses, cmsCourses] = await Promise.all([UserCourseService.getAllForAdmin(id), CourseService.getAll()]);
 
     if (!cmsCourses.length) {
       logger.error("No CMS courses found");
@@ -69,48 +70,38 @@ export default function AdminUserCourses() {
       {courses.length === 0 ? (
         <p className="text-base">{layoutUser.firstName} is not currently enrolled in any courses</p>
       ) : null}
-      <ul className="mt-4">
-        {courses.map((course) => {
-          return (
-            <li key={course.id}>
-              <Card className="inline-block">
-                <CardHeader>
-                  <CardTitle>{course.title}</CardTitle>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {course.isCompleted
-                      ? `Completed ${new Date(course.completedAt!).toLocaleDateString()}`
-                      : "In Progress"}{" "}
-                    • Purchased {new Date(course.createdAt).toLocaleDateString()}
-                  </p>
-                </CardHeader>
-                <CardFooter>
-                  <AdminButton asChild className="w-auto">
-                    <Link to={`${course.courseId}`}>View Progress</Link>
-                  </AdminButton>
-                  {/* certificate */}
-                  {course.certificate ? (
-                    <>
-                      <AdminButton variant="outline" asChild className="w-auto">
-                        <a
-                          href={getAssetUrl(course.certificate.s3Key)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex items-center gap-2"
-                        >
-                          <IconCertificate className="size-4" />
-                          <span>View Certificate</span>
-                        </a>
-                      </AdminButton>
-                      <AdminButton variant="outline" asChild className="w-auto">
-                        <Link to={`../certificate/${course.courseId}`}>Edit Certificate</Link>
-                      </AdminButton>
-                    </>
-                  ) : null}
-                </CardFooter>
-              </Card>
-            </li>
-          );
-        })}
+      <ul className="flex max-w-screen-lg flex-col gap-4">
+        {courses.map((course) => (
+          <li key={course.id}>
+            <Card>
+              <div className="flex flex-wrap items-start justify-between gap-4 p-4 sm:p-6">
+                <div>
+                  <CardTitle className="text-lg">{course.title}</CardTitle>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <Badge variant={course.isCompleted ? "success" : "outline"}>
+                      {course.isCompleted ? "Complete" : "In progress"}
+                    </Badge>
+                    <span>Purchased {dayjs(course.createdAt).format("M/D/YY")}</span>
+                    {course.completedAt ? <span>Completed {dayjs(course.completedAt).format("M/D/YY")}</span> : null}
+                  </div>
+                </div>
+                <AdminButton variant="outline" asChild>
+                  <Link to={course.courseId}>View Progress</Link>
+                </AdminButton>
+              </div>
+              <section aria-label="Certificates" className="border-t px-2 py-2 sm:px-4">
+                {course.certificates.length > 0 ? (
+                  <UserCertificatesTable
+                    certificates={course.certificates}
+                    managePath={`../certificate/${course.courseId}`}
+                  />
+                ) : (
+                  <p className="px-2 py-2 text-sm text-muted-foreground">No certificate issued yet.</p>
+                )}
+              </section>
+            </Card>
+          </li>
+        ))}
       </ul>
     </>
   );

@@ -7,11 +7,11 @@ import HiphopExportFailureInternalEmail from "~/emails/hiphop-export-failure-int
 import { Bucket } from "~/integrations/bucket.server";
 import { EmailService } from "~/integrations/email.server";
 import { Sentry } from "~/integrations/sentry";
+import { CP_LICENSE_NUMBER } from "~/lib/certificates";
 import { CertificateService } from "~/services/certificate.server";
 
-const CP_LICENSE_NUMBER = "CP1198";
 const DELIVERY_METHOD = "A";
-const VOICE_CODE = "O";
+const VOID_CODE = { original: "O", replacement: "R" };
 
 export type UnexportedCertificate = Awaited<ReturnType<typeof CertificateService.getUnexported>>[number];
 
@@ -25,14 +25,26 @@ function formatDate(date: Date | null | undefined): string {
   });
 }
 
+/** TDLR forbids commas, periods and quotation marks, and rejects the whole upload over one bad row. */
+function withoutPunctuation(row: ExportRow) {
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      value
+        .replace(/\s*,\s*/g, " ")
+        .replace(/[."“”]/g, "")
+        .trim(),
+    ]),
+  ) as ExportRow;
+}
+
 export function buildExportRows(certificates: Array<UnexportedCertificate>): BuildExportRowsResult {
   const rows: Array<ExportRow> = [];
   const invalidRows: Array<InvalidSubmissionRow> = [];
 
   for (const cert of certificates) {
-    const formSubmission = cert.userCourse.preCertificationFormSubmission;
-    if (!formSubmission) {
-      logger.warn(`Certificate ${cert.id} has no pre-certification form submission`, {
+    if (!cert.formData) {
+      logger.warn(`Certificate ${cert.id} has no answers`, {
         certificateId: cert.id,
         userCourseId: cert.userCourseId,
       });
@@ -41,13 +53,13 @@ export function buildExportRows(certificates: Array<UnexportedCertificate>): Bui
         certNumber: cert.number,
         userCourseId: cert.userCourseId,
         issueDate: formatDate(cert.issuedAt),
-        reason: "Missing pre-certification form submission",
+        reason: "Missing certificate answers",
         rawFormData: "",
       });
       continue;
     }
 
-    const parsed = hipHopDrivingCertificationSchema.safeParse(formSubmission.formData);
+    const parsed = hipHopDrivingCertificationSchema.safeParse(cert.formData);
     if (!parsed.success) {
       logger.warn(`Certificate ${cert.id} has invalid form data`, {
         certificateId: cert.id,
@@ -59,38 +71,40 @@ export function buildExportRows(certificates: Array<UnexportedCertificate>): Bui
         userCourseId: cert.userCourseId,
         issueDate: formatDate(cert.issuedAt),
         reason: `Validation failed: ${z.prettifyError(parsed.error)}`,
-        rawFormData: JSON.stringify(formSubmission.formData),
+        rawFormData: JSON.stringify(cert.formData),
       });
       continue;
     }
 
     const formData = parsed.data;
 
-    rows.push({
-      certNumber: cert.number,
-      cpLicenseNumber: CP_LICENSE_NUMBER,
-      deliveryMethod: DELIVERY_METHOD,
-      studentLastName: formData.lastName,
-      studentFirstName: formData.firstName,
-      studentMiddleInitial: formData.middleInitial ?? "",
-      studentAddress: formData.street,
-      studentCity: formData.city,
-      studentState: formData.state,
-      studentZipCode: formData.zipCode,
-      studentDlNumber: formData.driversLicenseNumber,
-      studentDlState: formData.driversLicenseState,
-      studentDateOfBirth: formData.dateOfBirth,
-      studentPhoneNumber: formData.phoneNumber,
-      studentGender: formData.gender,
-      completionDate: formatDate(cert.userCourse.completedAt),
-      issueDate: formatDate(cert.issuedAt),
-      courtName: formData.courtName ?? "",
-      reasonCode: formData.reasonCode,
-      voiceCode: VOICE_CODE,
-      replacedCertNumber: "",
-      voidCodeReason: "",
-      voidCode12Description: "",
-    });
+    rows.push(
+      withoutPunctuation({
+        certNumber: cert.number,
+        cpLicenseNumber: CP_LICENSE_NUMBER,
+        deliveryMethod: DELIVERY_METHOD,
+        studentLastName: formData.lastName,
+        studentFirstName: formData.firstName,
+        studentMiddleInitial: formData.middleInitial ?? "",
+        studentAddress: formData.street,
+        studentCity: formData.city,
+        studentState: formData.state,
+        studentZipCode: formData.zipCode,
+        studentDlNumber: formData.driversLicenseNumber,
+        studentDlState: formData.driversLicenseState,
+        studentDateOfBirth: formData.dateOfBirth,
+        studentPhoneNumber: formData.phoneNumber,
+        studentGender: formData.gender,
+        completionDate: formatDate(cert.userCourse.completedAt),
+        issueDate: formatDate(cert.issuedAt),
+        courtName: formData.courtName ?? "",
+        reasonCode: formData.reasonCode,
+        voiceCode: cert.replaces ? VOID_CODE.replacement : VOID_CODE.original,
+        replacedCertNumber: cert.replaces?.number ?? "",
+        voidCodeReason: cert.voidReasonCode ?? "",
+        voidCode12Description: cert.voidReasonDescription ?? "",
+      }),
+    );
   }
 
   return { rows, invalidRows };

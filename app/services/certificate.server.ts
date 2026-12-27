@@ -37,14 +37,34 @@ type CertificateCreateArgs = {
   s3Key: string;
 };
 
-const regenerationSelect = {
-  id: true,
-  userId: true,
-  courseId: true,
-  completedAt: true,
-  certificate: { select: { id: true, number: true, s3Key: true, issuedAt: true, isExported: true } },
-  preCertificationFormSubmission: { select: { formData: true, updatedAt: true } },
-} satisfies Prisma.UserCourseSelect;
+type ReplacementCreateArgs = {
+  replacesId: number;
+  userCourseId: number;
+  number: string;
+  s3Key: string;
+  issuedAt: Date;
+  formData: Prisma.InputJsonObject;
+  voidReasonCode: string;
+  voidReasonDescription?: string;
+};
+
+/** Every certificate issued for a user course, voided ones included, newest first. Safe to send to students. */
+export const certificateListQuery = {
+  orderBy: { id: "desc" },
+  select: { id: true, number: true, issuedAt: true, s3Key: true, replacedBy: { select: { id: true } } },
+} satisfies Prisma.UserCourse$certificatesArgs;
+
+export const adminCertificateListQuery = {
+  orderBy: { id: "desc" },
+  select: {
+    id: true,
+    number: true,
+    issuedAt: true,
+    s3Key: true,
+    isExported: true,
+    replacedBy: { select: { number: true, voidReasonCode: true } },
+  },
+} satisfies Prisma.UserCourse$certificatesArgs;
 
 export const CertificateService = {
   async getUnexported() {
@@ -54,49 +74,67 @@ export const CertificateService = {
         number: true,
         userCourseId: true,
         issuedAt: true,
-        userCourse: {
-          select: {
-            id: true,
-            completedAt: true,
-            preCertificationFormSubmission: {
-              select: {
-                formData: true,
-              },
-            },
-          },
-        },
+        formData: true,
+        voidReasonCode: true,
+        voidReasonDescription: true,
+        replaces: { select: { number: true } },
+        userCourse: { select: { id: true, completedAt: true } },
       },
-      where: { isExported: null },
+      // The state rejects a file containing both a replacement and the certificate it replaces.
+      where: {
+        isExported: null,
+        OR: [{ replacesId: null }, { replaces: { isExported: { not: null } } }],
+      },
     });
   },
 
-  /** Certificate, form answers, and completion dates needed to re-render an already-issued certificate. */
-  async getForRegeneration(userCourseId: number) {
-    return db.userCourse.findUnique({ where: { id: userCourseId }, select: regenerationSelect });
+  /** A user course with its current (not voided) certificate. */
+  async getCurrentByUserAndCourse(userId: string, courseId: string) {
+    const row = await db.userCourse.findUnique({
+      where: { userId_courseId: { userId, courseId } },
+      select: {
+        id: true,
+        certificates: {
+          where: { replacedBy: null },
+          take: 1,
+          select: { id: true, number: true, s3Key: true, issuedAt: true, isExported: true, formData: true },
+        },
+      },
+    });
+    return row && { id: row.id, certificate: row.certificates.at(0) ?? null };
   },
 
-  async getForRegenerationByUserAndCourse(userId: string, courseId: string) {
-    return db.userCourse.findUnique({ where: { userId_courseId: { userId, courseId } }, select: regenerationSelect });
+  /** Everything needed to render a certificate or its replacement. */
+  async getForRendering(certificateId: number) {
+    return db.certificate.findUnique({
+      where: { id: certificateId },
+      select: {
+        id: true,
+        number: true,
+        s3Key: true,
+        issuedAt: true,
+        formData: true,
+        replaces: { select: { number: true, formData: true } },
+        replacedBy: { select: { number: true } },
+        userCourse: { select: { id: true, userId: true, courseId: true, completedAt: true } },
+      },
+    });
   },
 
   /**
-   * Overwrite a student's pre-certification answers after the certificate was issued. Clearing
-   * isExported re-queues the certificate for the next state data export so the corrected values
-   * are sent through. Upserts because a certificate can outlive its submission row, and repairing
-   * that case is exactly what an admin comes here to do.
+   * Corrects a certificate in place. Rejects once it has been exported: the state refuses a number
+   * it already holds, so from then on a correction needs a replacement certificate.
    */
-  async amendFormSubmission(data: { userCourseId: number; formData: Prisma.JsonObject }) {
-    await db.$transaction([
-      db.preCertificationFormSubmission.upsert({
-        where: { userCourseId: data.userCourseId },
-        update: { formData: data.formData },
-        create: { userCourseId: data.userCourseId, formData: data.formData },
-      }),
-      db.certificate.update({
-        where: { userCourseId: data.userCourseId },
-        data: { isExported: null },
-      }),
-    ]);
+  async amendFormData(data: { certificateId: number; formData: Prisma.InputJsonObject }) {
+    await db.certificate.update({
+      where: { id: data.certificateId, isExported: null, replacedBy: null },
+      data: { formData: data.formData },
+    });
+  },
+
+  /** Voids `replacesId` by issuing its replacement. Rejects if it has already been replaced. */
+  async createReplacement(data: ReplacementCreateArgs) {
+    return db.certificate.create({ data, select: { id: true } });
   },
 
   async updateS3Key(certificateId: number, s3Key: string) {
@@ -306,16 +344,21 @@ export const CertificateService = {
 
   async createAndUpdateCourse(data: CertificateCreateArgs) {
     try {
-      const updatedCourseAndCertifiate = await db.userCourse.update({
+      const submission = await db.preCertificationFormSubmission.findUnique({
+        where: { userCourseId: data.userCourseId },
+        select: { formData: true },
+      });
+      const { certificates, ...userCourse } = await db.userCourse.update({
         where: { id: data.userCourseId },
         data: {
           isCompleted: true,
           completedAt: new Date(),
-          certificate: {
+          certificates: {
             create: {
               s3Key: data.s3Key,
               number: data.number,
               issuedAt: new Date(),
+              formData: submission?.formData ?? undefined,
             },
           },
         },
@@ -324,15 +367,16 @@ export const CertificateService = {
           // The dates the certificate is rendered with have to be the persisted ones, so a later
           // regeneration reads back exactly what was printed.
           completedAt: true,
-          certificate: {
+          certificates: {
             select: {
               number: true,
               issuedAt: true,
+              formData: true,
             },
           },
         },
       });
-      return updatedCourseAndCertifiate;
+      return { ...userCourse, certificate: certificates.at(0) ?? null };
     } catch (error) {
       Sentry.captureException(error);
       logger.error(error instanceof Error ? error.message : "Unknown error");
@@ -345,7 +389,7 @@ export const CertificateService = {
   async rollbackClaim(data: { userCourseId: number; allocationId: number }) {
     try {
       await db.$transaction([
-        db.certificate.delete({ where: { userCourseId: data.userCourseId } }),
+        db.certificate.deleteMany({ where: { userCourseId: data.userCourseId, replacesId: null } }),
         db.certificateNumberAllocation.update({ where: { id: data.allocationId }, data: { isUsed: false } }),
       ]);
       logger.info("Rolled back certificate claim", data);
