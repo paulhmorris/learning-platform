@@ -145,4 +145,6 @@ export async function cleanupCertificateDataForUser(userId: string) {
 
   await db.certificate.deleteMany({ where: { userCourseId: { in: userCourseIds } } });
   await db.preCertificationFormSubmission.deleteMany({ where: { userCourseId: { in: userCourseIds } } });
+  // Specs in a worker share a user, so a course left complete leaks into the next one.
+  await db.userCourse.updateMany({ where: { userId }, data: { isCompleted: false, completedAt: null } });
 }
