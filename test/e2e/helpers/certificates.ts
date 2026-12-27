@@ -97,6 +97,30 @@ export async function seedIssuedCertificate(
   return { courseId: course.id, userCourseId: userCourse.id };
 }
 
+/** An exported certificate voided by a court correction, and its not-yet-exported replacement. */
+export async function seedReissuedCertificate(userId: string, numbers: { original: string; replacement: string }) {
+  const { courseId, userCourseId } = await seedIssuedCertificate(userId, {
+    number: numbers.original,
+    isExported: true,
+  });
+  await createAllocations(courseId, [numbers.replacement]);
+  await markAllocationUsed(courseId, numbers.replacement);
+
+  const original = await db.certificate.findFirstOrThrow({ where: { userCourseId } });
+  await db.certificate.create({
+    data: {
+      userCourseId,
+      number: numbers.replacement,
+      s3Key: `e2e/${numbers.replacement}.png`,
+      replacesId: original.id,
+      voidReasonCode: "01",
+      formData: { ...DEFAULT_FORM_DATA, courtName: "Austin Municipal Court" },
+    },
+  });
+
+  return { courseId, userCourseId };
+}
+
 /** Records a submitted pre-certification form without issuing a certificate. */
 export async function seedFormSubmission(userId: string, formData: object = DEFAULT_FORM_DATA) {
   const course = await ensureCourseHostForE2E();
